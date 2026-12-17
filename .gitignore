@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+*.pyc
+.fmc/
+*.db
+grading-out/
+node_modules/
+.pytest_cache/

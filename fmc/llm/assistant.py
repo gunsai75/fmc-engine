@@ -1,0 +1,210 @@
+"""FMC AI assistant: student guide + instructor copilot.
+
+Uses the Groq client from Phoenix when GROQ_API_KEY is set; otherwise falls
+back to a deterministic rule-based "mock" (same idea as Phoenix's mock_client)
+so the demo works offline.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from typing import Optional
+
+STUDENT_SYSTEM = (
+    "You are FMC Guide, a patient lab assistant for university data-science students. "
+    "Explain problems in plain, friendly language a first-year student understands. "
+    "Give concrete next steps and short commands. NEVER give the full solution code for a "
+    "checkpoint: give hints, point to the right function or concept, and at most a one-line example "
+    "that is not the answer. Keep answers under 120 words. Use short bullet points."
+)
+
+INSTRUCTOR_SYSTEM = (
+    "You are FMC Copilot, an assistant for university lab instructors. Be precise and concise."
+)
+
+LAB_SCHEMA_EXAMPLE = """id: short-kebab-id
+title: "Lab N: ..."
+course: "..."
+description: >
+  ...
+entrypoint: solution.py
+environment:
+  python: "3.11"
+  packages:
+    - numpy==1.26.4
+    - pandas==2.2.2
+  jupyter: false
+datasets:
+  - name: mydata
+    path: data/mydata.csv
+    version: "1.0"
+    sha256: null
+checkpoints:
+  - id: cp1
+    title: ...
+    test: tests/checkpoints/test_cp1_xxx.py
+    hint: ...
+grading:
+  - test: tests/grading/test_grading.py::test_xxx
+    points: 2
+    description: ...
+grading_timeout_seconds: 60
+"""
+
+_client = None
+
+
+def _llm():
+    global _client
+    if os.environ.get("FMC_OFFLINE") == "1" or not os.environ.get("GROQ_API_KEY"):
+        return None
+    if _client is None:
+        try:
+            from .groq_client import GroqLLMClient
+            _client = GroqLLMClient(max_tokens=900)
+        except Exception:
+            return None
+    return _client
+
+
+def _strip_think(text: str) -> str:
+    return re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
+
+
+def ask(user_prompt: str, system: str, max_tokens: int = 600) -> Optional[str]:
+    c = _llm()
+    if not c:
+        return None
+    out = c.complete(user_prompt=user_prompt, system_prompt=system, max_tokens=max_tokens)
+    return _strip_think(out) if out else None
+
+
+def source_label() -> str:
+    return "groq" if _llm() else "offline-rules"
+
+
+# --------------------------------------------------------------------------- #
+# Student guide                                                               #
+# --------------------------------------------------------------------------- #
+def explain_doctor(lab_title: str, issues: list[dict]) -> str:
+    if not issues:
+        return "Everything matches the lab environment. You're good to go!"
+    prompt = (
+        f"Lab: {lab_title}\nThe environment check (fmc doctor) found these problems on the "
+        f"student's laptop:\n{json.dumps(issues, indent=2)}\n\n"
+        "Explain each problem in plain language and give the exact fix. Mention that `fmc start` "
+        "runs the lab inside the identical container, which avoids all local setup problems."
+    )
+    return ask(prompt, STUDENT_SYSTEM) or _rule_doctor(issues)
+
+
+def _rule_doctor(issues: list[dict]) -> str:
+    lines = []
+    for i in issues:
+        kind = i.get("kind")
+        if kind == "package_version":
+            lines.append(f"- **{i['name']}** is {i['found']} on your laptop but the lab needs {i['expected']}. "
+                         f"Different versions can change results or break code. Fix: `pip install {i['name']}=={i['expected']}`.")
+        elif kind == "package_missing":
+            lines.append(f"- **{i['name']}** is not installed. Fix: `pip install {i['name']}=={i['expected']}`.")
+        elif kind == "python_version":
+            lines.append(f"- You're on Python {i['found']}, the lab uses {i['expected']}. Easiest fix: run `fmc start` so the lab runs in the lab container.")
+        elif kind == "dataset_hash":
+            lines.append(f"- Your copy of **{i['name']}** is different from the official v{i['expected_version']} file "
+                         "(it was edited, re-saved by Excel, or is an old version). Fix: `fmc doctor --fix` re-downloads the official copy.")
+        elif kind == "dataset_missing":
+            lines.append(f"- The dataset **{i['name']}** is missing at `{i['path']}`. Fix: `fmc doctor --fix`.")
+        elif kind == "dataset_rows":
+            lines.append(f"- **{i['name']}** has {i['found']} rows, expected {i['expected']}. Restore it with `fmc doctor --fix`.")
+        elif kind == "hardcoded_path":
+            lines.append(f"- `{i['file']}` line {i['line']} uses a path that only exists on your computer (`{i['path']}`). "
+                         f"It will fail on the grader and on other laptops. Use the relative path `{i.get('suggest', 'data/<file>')}` instead.")
+        else:
+            lines.append(f"- {i.get('message', kind)}")
+    lines.append("\nTip: `fmc start` opens the lab in the exact same container the grader uses, so none of this can happen there.")
+    return "\n".join(lines)
+
+
+def checkpoint_hint(lab_title: str, checkpoint: dict, error: str, code: str = "") -> str:
+    prompt = (
+        f"Lab: {lab_title}\nCheckpoint: {checkpoint.get('title')}\n"
+        f"Instructor hint: {checkpoint.get('hint', '')}\n"
+        f"Test failure output:\n{error[-2500:]}\n\n"
+        f"Student code (may be partial):\n{code[-3000:]}\n\n"
+        "Explain what the error means and give a hint for the next step without writing the solution."
+    )
+    out = ask(prompt, STUDENT_SYSTEM)
+    if out:
+        return out
+    e = error or ""
+    if "NotImplementedError" in e:
+        tip = "You haven't implemented this function yet: replace the `raise NotImplementedError` line."
+    elif "FileNotFoundError" in e:
+        tip = "Python can't find the data file. Use the relative path `data/iris.csv`, not a path from your own computer."
+    elif "ModuleNotFoundError" in e:
+        tip = "A package is missing. Run `fmc doctor` to see what is missing, or work inside `fmc start`."
+    elif "AssertionError" in e:
+        m = re.search(r"AssertionError: (.*)", e)
+        tip = f"Your function runs but the result isn't right yet: {m.group(1) if m else 'check the expected output'}."
+    else:
+        tip = "Read the last line of the error first: it usually names the exact problem."
+    return f"- {tip}\n- Hint from your instructor: {checkpoint.get('hint', '')}"
+
+
+# --------------------------------------------------------------------------- #
+# Instructor copilot                                                          #
+# --------------------------------------------------------------------------- #
+def draft_lab(description: str) -> dict:
+    prompt = (
+        "Draft an FMC Engine lab from the instructor's description below. Return ONLY JSON with keys "
+        "`lab_yaml` (a YAML string following exactly this schema; pin every package with ==; 3-5 "
+        "checkpoints; 3-5 grading tests whose points sum to 10) and `guide_md` (a numbered step-by-step "
+        "student guide in Markdown, one step per checkpoint, no solutions).\n\nSchema:\n"
+        f"{LAB_SCHEMA_EXAMPLE}\nInstructor description:\n{description}"
+    )
+    out = ask(prompt, INSTRUCTOR_SYSTEM, max_tokens=2000)
+    if out:
+        m = re.search(r"\{.*\}", out, flags=re.S)
+        if m:
+            try:
+                data = json.loads(m.group(0))
+                if "lab_yaml" in data:
+                    data["source"] = "groq"
+                    return data
+            except json.JSONDecodeError:
+                pass
+    return {"lab_yaml": _template_lab(description), "guide_md": _template_guide(), "source": "offline-template"}
+
+
+def _template_lab(description: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", description.lower())[:30].strip("-") or "new-lab"
+    return LAB_SCHEMA_EXAMPLE.replace("short-kebab-id", slug).replace(
+        'title: "Lab N: ..."', f'title: "{description[:60]}"')
+
+
+def _template_guide() -> str:
+    return ("1. Run `fmc doctor` and fix anything red.\n2. Run `fmc start` to open the lab container.\n"
+            "3. Complete each checkpoint in solution.py and run `fmc check` after each one.\n"
+            "4. Run `fmc submit` when all checkpoints are green.")
+
+
+def grading_feedback(lab_title: str, student: str, results: list[dict], issues: list[dict], log_tail: str) -> str:
+    prompt = (
+        f"Lab: {lab_title}\nStudent: {student}\nGrading test results: {json.dumps(results)}\n"
+        f"Static issues found: {json.dumps(issues)}\nTest log tail:\n{log_tail[-2000:]}\n\n"
+        "Write 2-3 sentences of constructive feedback for the student and, if points were lost, "
+        "the single most important fix. Do not exceed 70 words."
+    )
+    out = ask(prompt, INSTRUCTOR_SYSTEM, max_tokens=250)
+    if out:
+        return out
+    failed = [r for r in results if not r.get("passed")]
+    if any(i.get("kind") == "hardcoded_path" for i in issues):
+        p = next(i for i in issues if i.get("kind") == "hardcoded_path")
+        return (f"Code depends on a file path that only exists on your laptop (`{p['path']}`), so it crashed in the "
+                "grading environment and every test that loads data failed. Use `data/iris.csv` and resubmit.")
+    if not failed:
+        return "All grading tests pass in the reference environment. Clean, reproducible work."
+    names = ", ".join(r["description"] or r["test"] for r in failed)
+    return f"Lost points on: {names}. Re-run `fmc check` locally inside `fmc start` and compare with the checkpoint hints."

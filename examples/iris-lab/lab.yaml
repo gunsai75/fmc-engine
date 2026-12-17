@@ -1,0 +1,52 @@
+# FMC Engine lab definition: the single source of truth for this experiment.
+id: iris-lab
+title: "Lab 3: Exploring and Classifying the Iris Dataset"
+course: "CS305 Data Science Lab"
+description: >
+  Load a versioned dataset, clean missing values, compute per-species
+  statistics and train a classifier that reaches at least 90% accuracy.
+entrypoint: solution.py
+environment:
+  python: "3.11"
+  packages:
+    - numpy==1.26.4
+    - pandas==2.2.2
+    - scikit-learn==1.5.1
+  jupyter: false
+datasets:
+  - name: iris
+    path: data/iris.csv
+    version: "1.2"
+    sha256: 8c9bcb01643980df223b0961d36b3514cc97932360318d3e8b0c843109472eff
+    rows: 150
+checkpoints:
+  - id: cp1
+    title: Load the dataset
+    test: tests/checkpoints/test_cp1_load.py
+    hint: Use a path relative to the lab folder (data/iris.csv), never an absolute path.
+  - id: cp2
+    title: Clean missing values
+    test: tests/checkpoints/test_cp2_clean.py
+    hint: Look at DataFrame.dropna() and check how many rows you have afterwards.
+  - id: cp3
+    title: Per-species summary
+    test: tests/checkpoints/test_cp3_summary.py
+    hint: groupby('species') then mean() on the numeric columns.
+  - id: cp4
+    title: Train a classifier (>= 90% accuracy)
+    test: tests/checkpoints/test_cp4_model.py
+    hint: Split with train_test_split(random_state=42) and try a simple model such as LogisticRegression.
+grading:
+  - test: tests/grading/test_grading.py::test_load_shape
+    points: 2
+    description: Dataset loads with the correct shape
+  - test: tests/grading/test_grading.py::test_clean
+    points: 2
+    description: Missing values removed, no rows lost unnecessarily
+  - test: tests/grading/test_grading.py::test_summary_values
+    points: 3
+    description: Per-species means are correct
+  - test: tests/grading/test_grading.py::test_model_accuracy
+    points: 3
+    description: Classifier reaches >= 90% held-out accuracy
+grading_timeout_seconds: 90
