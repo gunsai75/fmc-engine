@@ -56,7 +56,8 @@ ul.chk{list-style:none;padding:0;margin:0}ul.chk li{display:flex;gap:12px;align-
   <div class="spacer"></div>
   <span class="pill acc" id="envPill" title="Same hash = identical environment for every student and the grader"></span>
   <span class="pill" id="aiPill"></span>
-  <div class="seg"><button id="roleProf" class="on" onclick="setRole('prof')">Professor</button><button id="roleStud" onclick="setRole('stud')">Student</button></div>
+  <div style="text-align:right"><div id="meName" style="font-weight:700"></div><div class="sub" id="meClass"></div></div>
+  <button class="btn ghost" onclick="logout()">Log out</button>
 </header>
 <main>
   <!-- PROFESSOR -->
@@ -80,16 +81,21 @@ ul.chk{list-style:none;padding:0;margin:0}ul.chk li{display:flex;gap:12px;align-
           <span id="gradeState" class="mut"></span><div class="spacer"></div>
           <a class="btn ghost" style="text-decoration:none;padding:8px 14px;border-radius:8px" id="csvLink" href="#">Download CSV</a></div>
       </div>
-      <div class="card"><h3>Gradebook</h3><table><thead><tr><th>Student</th><th>Score</th><th>Tests</th><th>Environment</th><th>Issues</th><th style="width:40%">AI-suggested feedback</th></tr></thead><tbody id="gBody"></tbody></table></div>
+      <div class="card"><h3>Gradebook</h3><table><thead><tr><th>Student</th><th>Score</th><th>Tests</th><th>Environment</th><th>Issues</th><th>Submission check</th><th style="width:34%">AI-suggested feedback</th></tr></thead><tbody id="gBody"></tbody></table></div>
     </div>
     <div id="t-config" class="hide">
       <div class="grid" style="grid-template-columns:1fr 1fr">
         <div class="card"><h3>lab.yaml (single source of truth)</h3>
           <textarea id="yaml" rows="26" spellcheck="false"></textarea>
-          <div class="row" style="margin-top:10px"><button class="btn" onclick="saveYaml()">Save config</button><span id="yamlMsg" class="mut"></span></div>
+          <div class="row" style="margin-top:10px"><button class="btn" onclick="saveYaml(true)">Save &amp; rebuild environment for the class</button><button class="btn ghost" onclick="saveYaml(false)">Save only</button></div>
+          <div id="yamlMsg" class="mut" style="margin-top:8px"></div><div id="buildMsg" class="mut"></div>
           <details style="margin-top:10px"><summary class="mut click">Generated Dockerfile</summary><pre id="dockerfile"></pre></details>
         </div>
-        <div class="card"><h3>🤖 Instructor Copilot</h3>
+        <div class="card"><h3>🤖 Copilot: change this assignment's environment</h3>
+          <textarea id="adj" rows="2">Upgrade to numpy 2.1.3 and pandas 2.2.3 and add matplotlib</textarea>
+          <div class="row" style="margin-top:10px"><button class="btn" id="adjBtn" onclick="adjustLab()">Apply to config</button><span id="adjMsg" class="mut"></span></div>
+          <hr style="border:0;border-top:1px solid var(--line);margin:18px 0">
+          <h3>🤖 Copilot: draft a new lab</h3>
           <p class="mut" style="margin-top:0">Describe the experiment in plain English. Copilot drafts lab.yaml (pinned packages, datasets, checkpoints, grading) and a step-by-step student guide.</p>
           <textarea id="desc" rows="4">Week 5 lab: students load a CSV of student exam scores, handle missing values, plot score distributions with matplotlib, and fit a linear regression predicting final score from study hours. Python 3.11, pandas, scikit-learn.</textarea>
           <div class="row" style="margin-top:10px"><button class="btn" id="draftBtn" onclick="draftLab()">Draft lab</button><span id="draftMsg" class="mut"></span></div>
@@ -102,15 +108,22 @@ ul.chk{list-style:none;padding:0;margin:0}ul.chk li{display:flex;gap:12px;align-
   <!-- STUDENT -->
   <section id="stud" class="hide">
     <div class="grid" style="grid-template-columns:1fr 2fr">
-      <div class="card"><h3>I am</h3><select id="who" onchange="renderStudent()"></select>
-        <div style="margin-top:16px"><h3>Environment check</h3><div id="sDoctor" class="mut">Run <code>fmc doctor</code> in your lab folder.</div></div>
-        <div style="margin-top:16px"><h3>Commands</h3><pre>fmc doctor      # is my laptop OK?
-fmc doctor --fix  # restore official datasets
-fmc start       # open the lab container
-fmc check       # run checkpoints
-fmc submit      # hand in</pre></div>
+      <div class="card"><h3>Assignment</h3><div id="aTitle" style="font-weight:700;font-size:16px"></div><p class="mut" id="aDesc"></p>
+        <h3 style="margin-top:16px">Environment set by your professor</h3><div id="aEnv"></div>
+        <div style="margin-top:16px"><h3>Environment check</h3><div id="sDoctor" class="mut">Run <code>fmc doctor</code> on your laptop, or just use the sandbox.</div></div>
       </div>
-      <div class="card"><h3>Your checkpoints</h3><ul class="chk" id="sChk"></ul></div>
+      <div>
+        <div class="card" style="margin-bottom:16px"><h3>Work</h3>
+          <div class="row"><button class="btn" id="sbxBtn" onclick="openSandbox()">▶ Open sandbox (JupyterLab)</button>
+            <button class="btn" style="background:var(--ok)" id="subBtn" onclick="submitWork()">✔ Check &amp; submit</button><span id="workMsg" class="mut"></span></div>
+          <div id="sbxInfo" class="mut" style="margin-top:8px"></div>
+          <details style="margin-top:12px"><summary class="mut click">Quick editor (solution.py)</summary>
+            <textarea id="code" rows="18" spellcheck="false" style="margin-top:8px"></textarea>
+            <div class="row" style="margin-top:8px"><button class="btn ghost" onclick="saveCode()">Save</button><span id="codeMsg" class="mut"></span></div></details>
+          <div id="subOut"></div>
+        </div>
+        <div class="card"><h3>Your checkpoints</h3><ul class="chk" id="sChk"></ul></div>
+      </div>
     </div>
   </section>
 </main>
@@ -124,8 +137,38 @@ const md = s => esc(s).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`([^`]+)`/
 const ago = t => { if(!t) return '–'; const s = Math.round(Date.now()/1000 - t); return s<60? s+'s ago' : s<3600? Math.round(s/60)+'m ago' : Math.round(s/3600)+'h ago'; };
 async function api(path, opt={}) { const r = await fetch(path, {headers:{'Content-Type':'application/json'}, ...opt}); if(!r.ok) throw new Error((await r.text())); return r.json(); }
 
-function setRole(r){ role=r; $('prof').classList.toggle('hide', r!=='prof'); $('stud').classList.toggle('hide', r!=='stud');
-  $('roleProf').classList.toggle('on', r==='prof'); $('roleStud').classList.toggle('on', r==='stud'); render(); }
+let ME = null, MY = null;
+function setRole(r){ role=r; $('prof').classList.toggle('hide', r!=='prof'); $('stud').classList.toggle('hide', r!=='stud'); render(); }
+async function logout(){ await fetch('/api/logout',{method:'POST'}); location.href='/login'; }
+async function boot(){ try { ME = await api('/api/me'); } catch(e){ location.href='/login'; return; }
+  $('meName').textContent = (ME.role==='professor'?'👩‍🏫 ':'🎓 ') + ME.name; $('meClass').textContent = ME.class + ' · ' + ME.class_size + ' students';
+  setRole(ME.role==='professor' ? 'prof' : 'stud'); if (ME.role==='student') loadMy(); }
+function compatPill(s){ const c = s.compat; if(!c) return '<span class="mut">–</span>';
+  return c.ai_applied ? `<span class="pill warn click" onclick="showDiff('${esc(s.student)}')">🤖 AI-fixed env (view diff)</span>` : '<span class="pill ok">✔ compatible</span>'; }
+function showDiff(name){ const c = D.students.find(x=>x.student===name).compat;
+  $('modalBody').innerHTML = `<h3>${esc(name)} · AI compatibility fix</h3><p>${esc(c.summary)}</p>${diffHtml(c.diff)}<p class="mut">Only environment compatibility was changed; solution logic is untouched. Graded code = AI-fixed version.</p>`;
+  $('modal').classList.remove('hide'); }
+function diffHtml(d){ return '<pre>' + esc(d).split('\n').map(l => l.startsWith('+')&&!l.startsWith('+++') ? `<span style="color:#86efac">${l}</span>` : l.startsWith('-')&&!l.startsWith('---') ? `<span style="color:#fca5a5">${l}</span>` : l).join('\n') + '</pre>'; }
+async function loadMy(){ MY = await api(`/api/labs/${LAB}/my`); const L = MY.lab;
+  $('aTitle').textContent = L.title; $('aDesc').textContent = L.description;
+  $('aEnv').innerHTML = `<div class="row" style="gap:6px"><span class="pill acc">Python ${esc(L.environment.python)}</span>${L.environment.packages.map(p=>`<span class="pill">${esc(p)}</span>`).join('')}</div>
+    <div style="margin-top:8px">${L.datasets.map(d=>`<span class="pill">📄 ${esc(d.path)} v${esc(d.version)} · sha256 ${esc((d.sha256||'').slice(0,10))}…</span>`).join(' ')}</div>
+    <div class="mut" style="margin-top:8px;font-size:12px">Image ${esc(MY.image)}</div>`;
+  $('code').value = MY.code; if (MY.sandbox) sbxShow(MY.sandbox); if (MY.last_submission) showSub(MY.last_submission); }
+function sbxShow(i){ $('sbxInfo').innerHTML = `Sandbox running in <b>${esc(i.image)}</b> → <a href="${i.url}" target="_blank">${esc(i.url)}</a> (your files are saved automatically)`; }
+async function openSandbox(){ $('sbxBtn').disabled = true; $('sbxInfo').textContent = 'Starting your sandbox…';
+  try { const i = await api(`/api/labs/${LAB}/my/sandbox`, {method:'POST'}); sbxShow(i); setTimeout(()=>window.open(i.url,'_blank'), 2500); }
+  catch(e){ $('sbxInfo').textContent = 'Could not start sandbox: ' + e.message.slice(0,200); } $('sbxBtn').disabled = false; }
+async function saveCode(){ await api(`/api/labs/${LAB}/my/code`, {method:'PUT', body: JSON.stringify({code: $('code').value})}); $('codeMsg').textContent='Saved'; }
+async function submitWork(){ $('subBtn').disabled = true; $('workMsg').textContent = '🤖 Checking your code against the professor\'s environment…';
+  try { const r = await api(`/api/labs/${LAB}/my/submit`, {method:'POST'}); showSub(r); $('workMsg').textContent=''; MY = await api(`/api/labs/${LAB}/my`); $('code').value = MY.code; refresh(); }
+  catch(e){ $('workMsg').textContent = e.message.slice(0,200); } $('subBtn').disabled = false; }
+function showSub(r){ const b = r.before, a = r.after;
+  const cps = (x) => x.checkpoints.map(c=>`<span class="pill ${c.passed?'ok':c.kind==='environment'?'warn':'bad'}" title="${esc(c.error)}">${c.passed?'✔':'✘'} ${esc(c.id)}${c.passed?'':' · '+c.kind}</span>`).join(' ');
+  $('subOut').innerHTML = `<div class="ai" style="margin-top:14px"><div class="h">🤖 FMC Compatibility Agent · ran in ${esc(r.image)}</div><b>${esc(r.summary)}</b>
+    <div style="margin-top:8px">Your code: ${cps(b)}</div>
+    ${b.issues.length? `<div style="margin-top:6px">${b.issues.map(i=>`<span class="pill bad">${esc(i.file)}:${i.line} path only on your laptop: ${esc(i.path)}</span>`).join(' ')}</div>`:''}
+    ${r.ai_applied? `<div style="margin-top:8px">After AI fix: ${cps(a)}</div>${diffHtml(r.diff)}<div class="mut">Submitted with the fix, marked “AI-fixed” for your professor. Your logic was not changed.</div>`:'<div class="mut" style="margin-top:6px">Submitted to your professor.</div>'}</div>`; }
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x===b));
   ['live','grades','config'].forEach(t => $('t-'+t).classList.toggle('hide', t!==b.dataset.t));
@@ -159,6 +202,8 @@ function renderProf(){ const L = D.lab, S = D.students;
   const maxId = Math.max(0, ...D.events.map(e=>e.id));
   $('feed').innerHTML = D.events.map(e => `<div class="ev ${e.id>seenEv&&seenEv?'flash':''}"><span class="t">${ago(e.ts)}</span><div><b>${esc(e.student)}</b> ${esc(e.text)}</div></div>`).join('');
   seenEv = maxId;
+  const bd = D.build || {}; $('buildMsg').innerHTML = bd.state==='running' ? `🔨 Building ${esc(bd.image)}… ${esc(bd.log||'')}` :
+     bd.state==='done' ? `✔ Environment ${esc(bd.image)} ready for all ${D.students.length} students (${Math.round(bd.finished-bd.started)}s)` : bd.state==='error' ? 'Build failed: '+esc(bd.error) : '';
   // gradebook
   const g = D.grading || {};
   $('gradeState').textContent = g.state==='running' ? `Grading ${g.done}/${g.total} in ${g.image}… (${g.current||''})` :
@@ -171,7 +216,8 @@ function renderProf(){ const L = D.lab, S = D.students;
      <td class="click" onclick="showGrade('${esc(s.student)}')">${r.tests.map(t=>`<span class="cp ${t.passed?'y':'f'}" title="${esc(t.description)} (${t.points} pts)" style="width:24px;height:24px;margin-right:2px">${t.passed?'✔':'✘'}</span>`).join('')}</td>
      <td><span class="pill acc" title="${esc(r.image)}">${r.mode==='container'?'🐳 '+esc(r.env_hash):'local'}</span></td>
      <td>${r.issues.map(i=>`<span class="pill bad" title="${esc(i.file)}:${i.line}">hardcoded path</span>`).join(' ') || '<span class="mut">none</span>'}</td>
-     <td>${md(r.feedback)}</td></tr>`}).join('') || '<tr><td colspan="6" class="mut">No grades yet.</td></tr>';
+     <td>${compatPill(s)}</td>
+     <td>${md(r.feedback)}</td></tr>`}).join('') || '<tr><td colspan="7" class="mut">No grades yet.</td></tr>';
 }
 
 function showDoctor(name){ const s = D.students.find(x=>x.student===name); if(!s||!s.doctor) return;
@@ -191,16 +237,20 @@ async function runGrading(){ try { await api(`/api/labs/${LAB}/grade-run`, {meth
 
 async function loadConfig(){ const r = await api(`/api/labs/${LAB}`); $('yaml').value = r.yaml; $('dockerfile').textContent = r.dockerfile;
   $('yamlMsg').textContent = `image ${r.image} ${r.image_built?'(built ✔)':'(not built: run fmc build)'}`; }
-async function saveYaml(){ try { const r = await api(`/api/labs/${LAB}`, {method:'PUT', body: JSON.stringify({yaml: $('yaml').value})});
-  $('yamlMsg').textContent = `Saved. env hash ${r.env_hash} → image ${r.image}`; loadConfig(); refresh(); } catch(e){ $('yamlMsg').textContent = e.message.slice(0,200); } }
+async function saveYaml(rb){ try { const r = await api(`/api/labs/${LAB}`, {method:'PUT', body: JSON.stringify({yaml: $('yaml').value})});
+  $('yamlMsg').textContent = `Saved. env hash ${r.env_hash} → image ${r.image}`;
+  if (rb) await api(`/api/labs/${LAB}/rebuild`, {method:'POST'}); refresh(); } catch(e){ $('yamlMsg').textContent = e.message.slice(0,200); } }
+async function adjustLab(){ $('adjBtn').disabled = true; $('adjMsg').textContent = 'Thinking…';
+  try { const r = await api('/api/copilot/adjust', {method:'POST', body: JSON.stringify({yaml: $('yaml').value, instruction: $('adj').value})});
+    $('yaml').value = r.lab_yaml; $('adjMsg').textContent = (r.note||'') + ' (via ' + r.source + ') Review, then Save & rebuild.'; }
+  catch(e){ $('adjMsg').textContent = e.message; } $('adjBtn').disabled = false; }
 async function draftLab(){ $('draftBtn').disabled = true; $('draftMsg').textContent = 'Drafting…';
   try { const r = await api('/api/copilot/draft', {method:'POST', body: JSON.stringify({description: $('desc').value})});
     $('draftYaml').textContent = r.lab_yaml; $('draftGuide').textContent = r.guide_md || ''; $('draftOut').classList.remove('hide'); $('draftMsg').textContent = 'via ' + r.source;
   } catch(e){ $('draftMsg').textContent = e.message; } $('draftBtn').disabled = false; }
 
-function renderStudent(){ const sel = $('who'), cur = sel.value;
-  sel.innerHTML = D.students.map(s=>`<option ${s.student===cur?'selected':''}>${esc(s.student)}</option>`).join('');
-  const s = D.students.find(x=>x.student===sel.value); if(!s) { $('sChk').innerHTML = '<li class="mut">No students yet.</li>'; return; }
+function renderStudent(){ if(!ME) return;
+  const s = D.students.find(x=>x.student===ME.id); if(!s) { $('sChk').innerHTML = '<li class="mut">No students yet.</li>'; return; }
   $('sDoctor').innerHTML = s.doctor ? (docPill(s.doctor) + (s.doctor.issues.length? '<ul>'+s.doctor.issues.map(i=>`<li>${esc(issueText(i))}</li>`).join('')+'</ul>':'') +
      (s.doctor.explanation && !s.doctor.ok ? `<div class="ai"><div class="h">🤖 FMC Guide</div>${md(s.doctor.explanation)}</div>`:'')) : 'Run <code>fmc doctor</code> in your lab folder.';
   $('sChk').innerHTML = D.lab.checkpoints.map(c => { const x = s.checkpoints[c.id]; const key = s.student+'/'+c.id;
@@ -212,9 +262,9 @@ async function askHint(student, cp){ hints[student+'/'+cp] = 'Thinking…'; rend
   try { const r = await api('/api/assist/hint', {method:'POST', body: JSON.stringify({lab_id: LAB, student, checkpoint: cp})}); hints[student+'/'+cp] = r.text; }
   catch(e){ hints[student+'/'+cp] = 'Error: '+e.message; } renderStudent(); }
 
-refresh(); setInterval(refresh, 2000);
+boot(); refresh(); setInterval(refresh, 2000);
 if (location.hash) { const b = document.querySelector(`.tabs button[data-t="${location.hash.slice(1)}"]`); if (b) b.click(); }
-if (new URLSearchParams(location.search).get('role')==='student') setRole('stud');
+
 </script>
 </body>
 </html>

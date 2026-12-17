@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FMC Engine · Sign in</title>
+<style>
+body{margin:0;background:#0b0f17;color:#e6ebf5;font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center}
+.card{background:#121826;border:1px solid #253049;border-radius:14px;padding:28px;width:360px}
+.logo{font-weight:800;font-size:22px}.logo span{color:#7c9cff}.sub{color:#8b97b0;font-size:12px;margin-bottom:20px}
+input{width:100%;box-sizing:border-box;background:#0d1320;color:#e6ebf5;border:1px solid #253049;border-radius:8px;padding:10px;margin:6px 0 12px;font:inherit}
+button{width:100%;background:#7c9cff;color:#0b0f17;border:0;border-radius:8px;padding:10px;font-weight:700;cursor:pointer;font:inherit;font-weight:700}
+.demo{margin-top:18px;color:#8b97b0;font-size:12px}.demo a{color:#c7d2fe;cursor:pointer;text-decoration:underline;margin-right:8px}
+#err{color:#fca5a5;min-height:18px}
+</style></head><body>
+<form class="card" onsubmit="go(event)">
+  <div class="logo">FMC <span>Engine</span></div><div class="sub">Frictionless · Modular · Containerized labs</div>
+  <label>User</label><input id="u" autocomplete="username" autofocus>
+  <label>Password</label><input id="p" type="password" autocomplete="current-password">
+  <div id="err"></div><button>Sign in</button>
+  <div class="demo">Demo accounts (password = user):<br>
+    <a onclick="fill('prof')">prof (professor)</a><a onclick="fill('riya')">riya</a><a onclick="fill('kabir')">kabir</a><a onclick="fill('aarav')">aarav</a></div>
+</form>
+<script>
+function fill(u){ document.getElementById('u').value=u; document.getElementById('p').value=u; }
+async function go(e){ e.preventDefault();
+  const r = await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({user: u.value, password: p.value})});
+  if (r.ok) location.href='/'; else document.getElementById('err').textContent='Wrong user or password'; }
+</script></body></html>

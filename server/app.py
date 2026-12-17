@@ -48,6 +48,9 @@ def db() -> sqlite3.Connection:
         for f in sorted(LABS_DIR.glob("*/lab.yaml")):
             c.execute("INSERT OR REPLACE INTO labs(id, yaml, root, updated) VALUES(?,?,?,?)",
                       (parse_lab_text(f.read_text()).id, f.read_text(), str(f.parent), time.time()))
+            for st in ROSTER:
+                c.execute("INSERT OR IGNORE INTO students(lab_id, student, joined) VALUES(?,?,?)",
+                          (parse_lab_text(f.read_text()).id, st, time.time()))
         c.commit()
     return c
 
@@ -64,6 +67,7 @@ def _schema(c):
         CREATE TABLE IF NOT EXISTS progress(lab_id TEXT, student TEXT, data TEXT, updated REAL, PRIMARY KEY(lab_id, student));
         CREATE TABLE IF NOT EXISTS doctor(lab_id TEXT, student TEXT, data TEXT, updated REAL, PRIMARY KEY(lab_id, student));
         CREATE TABLE IF NOT EXISTS grades(lab_id TEXT, student TEXT, data TEXT, updated REAL, PRIMARY KEY(lab_id, student));
+        CREATE TABLE IF NOT EXISTS compat(lab_id TEXT, student TEXT, data TEXT, updated REAL, PRIMARY KEY(lab_id, student));
         CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, lab_id TEXT, ts REAL, student TEXT, kind TEXT, text TEXT);
         """)
 
@@ -107,7 +111,8 @@ def save_lab(text: str, root: Optional[pathlib.Path] = None) -> Lab:
 def startup():
     init_db()
     for f in sorted(LABS_DIR.glob("*/lab.yaml")):
-        save_lab(f.read_text(), f.parent)
+        lab = save_lab(f.read_text(), f.parent)
+        seed_roster(lab.id)
 
 
 # --------------------------------------------------------------------------- #
@@ -233,6 +238,7 @@ def dashboard(lab_id: str):
         doc = {r["student"]: (json.loads(r["data"]), r["updated"]) for r in c.execute("SELECT * FROM doctor WHERE lab_id=?", (lab_id,))}
         grades = {r["student"]: json.loads(r["data"]) for r in c.execute("SELECT * FROM grades WHERE lab_id=?", (lab_id,))}
         evs = [dict(r) for r in c.execute("SELECT * FROM events WHERE lab_id=? ORDER BY id DESC LIMIT 40", (lab_id,))]
+        compat = {r["student"]: json.loads(r["data"]) for r in c.execute("SELECT * FROM compat WHERE lab_id=?", (lab_id,))}
     subs_dir = DATA / "submissions" / lab_id
     rows = []
     for s in studs:
@@ -250,9 +256,11 @@ def dashboard(lab_id: str):
             "last_seen": max([t for t in (pt, dt) if t] or [0]),
             "submitted": (subs_dir / s).exists(),
             "grade": grades.get(s),
+            "compat": None if s not in compat else {k: compat[s][k] for k in ("summary", "ai_applied", "diff", "source")},
         })
     return {"lab": lab.model_dump(), "env_hash": lab.env_hash(), "students": rows, "events": evs,
-            "grading": _job.get(lab_id, {"state": "idle"}), "ai": assistant.source_label()}
+            "grading": _job.get(lab_id, {"state": "idle"}), "ai": assistant.source_label(),
+            "build": _build.get(lab_id, {"state": "idle"}), "class": CLASS_NAME, "image": lab.image_tag()}
 
 
 # --------------------------------------------------------------------------- #
@@ -377,6 +385,234 @@ def draft(body: DraftIn):
 # --------------------------------------------------------------------------- #
 # dashboard                                                                   #
 # --------------------------------------------------------------------------- #
+from fastapi import Request  # noqa: E402
+from fastapi.responses import RedirectResponse  # noqa: E402
+import difflib  # noqa: E402
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+
+from fmc.compat import check_and_fix  # noqa: E402
+
+# --------------------------------------------------------------------------- #
+# demo accounts + class roster (no real auth: roadmap)                        #
+# --------------------------------------------------------------------------- #
+CLASS_NAME = "CS305 · Section A"
+DEMO_STUDENTS = ["aarav", "diya", "kabir", "meera", "riya", "rohan"]
+_OTHERS = ("aditi arjun ananya bhavya chirag deepak esha farhan gauri harsh ishaan jaya karan lavanya manav "
+           "neha nikhil ojas pooja pranav priya rahul ritika sahil sameer sana shreya siddharth sneha tanvi "
+           "tanya uday varun vedant vihaan yash zara akash anjali dev isha kavya mohit naina").split()
+ROSTER = sorted(DEMO_STUDENTS + _OTHERS[:50 - len(DEMO_STUDENTS)])
+USERS = {"prof": {"password": "prof", "role": "professor", "name": "Dr. Rao"}}
+USERS.update({s: {"password": s, "role": "student", "name": s.title()} for s in ROSTER})
+
+
+def current_user(request: Request) -> Optional[dict]:
+    u = request.cookies.get("fmc_user")
+    return {"id": u, **{k: v for k, v in USERS[u].items() if k != "password"}} if u in USERS else None
+
+
+def seed_roster(lab_id: str):
+    with _lock, db() as c:
+        for s in ROSTER:
+            c.execute("INSERT OR IGNORE INTO students(lab_id, student, joined) VALUES(?,?,?)", (lab_id, s, time.time()))
+
+
+class LoginIn(BaseModel):
+    user: str
+    password: str
+
+
+@app.post("/api/login")
+def login(body: LoginIn):
+    u = USERS.get(body.user.strip().lower())
+    if not u or u["password"] != body.password:
+        raise HTTPException(401, "wrong user or password")
+    r = Response(json.dumps({"ok": True, "role": u["role"]}), media_type="application/json")
+    r.set_cookie("fmc_user", body.user.strip().lower(), httponly=True, samesite="lax")
+    return r
+
+
+@app.post("/api/logout")
+def logout():
+    r = Response("{}", media_type="application/json")
+    r.delete_cookie("fmc_user")
+    return r
+
+
+@app.get("/api/me")
+def me(request: Request):
+    u = current_user(request)
+    if not u:
+        raise HTTPException(401, "not logged in")
+    return {**u, "class": CLASS_NAME, "class_size": len(ROSTER)}
+
+
+# --------------------------------------------------------------------------- #
+# professor: rebuild environment after a config change                        #
+# --------------------------------------------------------------------------- #
+_build: dict[str, dict] = {}
+
+
+@app.post("/api/labs/{lab_id}/rebuild")
+def rebuild(lab_id: str):
+    lab, root, _ = get_lab(lab_id)
+    if _build.get(lab_id, {}).get("state") == "running":
+        return _build[lab_id]
+    _build[lab_id] = {"state": "running", "started": time.time(), "image": lab.image_tag()}
+    event(lab_id, "instructor", "config", f"rebuilding environment {lab.image_tag()}")
+
+    def work():
+        try:
+            tag = envbuilder.build(lab, root, force=True, log=lambda m: _build[lab_id].update(log=m))
+            _build[lab_id].update(state="done", image=tag)
+            event(lab_id, "instructor", "config", f"environment ready: {tag} (all 50 students now use it)")
+        except Exception as e:
+            _build[lab_id].update(state="error", error=str(e))
+        _build[lab_id]["finished"] = time.time()
+
+    threading.Thread(target=work, daemon=True).start()
+    return _build[lab_id]
+
+
+@app.get("/api/labs/{lab_id}/build")
+def build_status(lab_id: str):
+    return _build.get(lab_id, {"state": "idle"})
+
+
+class AdjustIn(BaseModel):
+    yaml: str
+    instruction: str
+
+
+@app.post("/api/copilot/adjust")
+def adjust(body: AdjustIn):
+    return assistant.adjust_lab(body.yaml, body.instruction)
+
+
+# --------------------------------------------------------------------------- #
+# student portal: workspace, sandbox, check & submit                          #
+# --------------------------------------------------------------------------- #
+def _workspace(lab: Lab, root: pathlib.Path, student: str) -> pathlib.Path:
+    ws = DATA / "workspaces" / lab.id / student
+    if not ws.exists():
+        shutil.copytree(root, ws, ignore=shutil.ignore_patterns("grading", ".fmc", "__pycache__", "Dockerfile",
+                                                                 "requirements.lock", ".pytest_cache"))
+        demo = BASE.parent / "demo" / "submissions" / student / "solution.py"
+        if os.environ.get("FMC_DEMO", "1") == "1":
+            if demo.exists():
+                shutil.copy(demo, ws / lab.entrypoint)
+            elif student == "riya":
+                kab = BASE.parent / "demo" / "submissions" / "kabir" / "solution.py"
+                (ws / lab.entrypoint).write_text(kab.read_text().replace("Kabir", "Riya"))
+        for p in [ws, *ws.rglob("*")]:
+            try:
+                p.chmod(0o777 if p.is_dir() else 0o666)
+            except OSError:
+                pass
+    return ws
+
+
+def _student(request: Request) -> str:
+    u = current_user(request)
+    if not u or u["role"] != "student":
+        raise HTTPException(401, "student login required")
+    return u["id"]
+
+
+@app.get("/api/labs/{lab_id}/my")
+def my_assignment(lab_id: str, request: Request):
+    s = _student(request)
+    lab, root, _ = get_lab(lab_id)
+    ws = _workspace(lab, root, s)
+    with db() as c:
+        row = c.execute("SELECT data FROM compat WHERE lab_id=? AND student=?", (lab_id, s)).fetchone()
+    return {"student": s, "lab": lab.model_dump(), "env_hash": lab.env_hash(), "image": lab.image_tag(),
+            "code": (ws / lab.entrypoint).read_text(encoding="utf-8"), "sandbox": _sandboxes.get((lab_id, s)),
+            "last_submission": json.loads(row["data"]) if row else None}
+
+
+class CodeIn(BaseModel):
+    code: str
+
+
+@app.put("/api/labs/{lab_id}/my/code")
+def save_code(lab_id: str, body: CodeIn, request: Request):
+    s = _student(request)
+    lab, root, _ = get_lab(lab_id)
+    (_workspace(lab, root, s) / lab.entrypoint).write_text(body.code, encoding="utf-8")
+    return {"ok": True}
+
+
+_sandboxes: dict[tuple, dict] = {}
+
+
+@app.post("/api/labs/{lab_id}/my/sandbox")
+def open_sandbox(lab_id: str, request: Request):
+    s = _student(request)
+    lab, root, _ = get_lab(lab_id)
+    if (lab_id, s) in _sandboxes:
+        return _sandboxes[(lab_id, s)]
+    if not lab.environment.jupyter:
+        raise HTTPException(400, "JupyterLab is not enabled for this lab (environment.jupyter: true)")
+    if not (envbuilder.docker_available() and envbuilder.image_exists(lab.image_tag())):
+        raise HTTPException(400, "lab image not built yet: professor must build the environment")
+    ws = _workspace(lab, root, s)
+    port = 8890 + ROSTER.index(s) if s in ROSTER else 8889
+    name = f"fmc-sbx-{lab_id}-{s}"
+    subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+    r = subprocess.run(["docker", "run", "-d", "--rm", "--name", name, "-p", f"{port}:8888",
+                        "--memory", "1g", "--cpus", "1", "-e", "HOME=/tmp",
+                        "-v", f"{ws.resolve()}:/workspace", lab.image_tag()], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise HTTPException(500, r.stderr[-400:])
+    info = {"url": f"http://localhost:{port}/lab/tree/{lab.entrypoint}?token=fmc", "container": name, "image": lab.image_tag()}
+    _sandboxes[(lab_id, s)] = info
+    event(lab_id, s, "sandbox", f"opened the lab sandbox ({lab.image_tag()})")
+    return info
+
+
+@app.post("/api/labs/{lab_id}/my/submit")
+def check_and_submit(lab_id: str, request: Request):
+    s = _student(request)
+    lab, root, _ = get_lab(lab_id)
+    ws = _workspace(lab, root, s)
+    code = (ws / lab.entrypoint).read_text(encoding="utf-8")
+    image = lab.image_tag() if envbuilder.docker_available() and envbuilder.image_exists(lab.image_tag()) else None
+    res = check_and_fix(lab, root, code, image)
+    final = res["after"] or res["before"]
+    report = {"summary": res["summary"], "ai_applied": res["ai_applied"], "diff": res["diff"], "source": res["source"],
+              "before": res["before"], "after": res["after"], "image": image or "local-python", "ts": time.time()}
+    # submission = what the professor grades (AI-fixed code if a fix was applied)
+    d = DATA / "submissions" / lab_id / s
+    d.mkdir(parents=True, exist_ok=True)
+    (d / lab.entrypoint).write_text(res["final_code"], encoding="utf-8")
+    upsert("compat", lab_id, s, report)
+    upsert("progress", lab_id, s, {"student": s, "checkpoints": final["checkpoints"], "env_hash": lab.env_hash(),
+                                    "mode": final["mode"]})
+    event(lab_id, s, "submit", ("submitted · 🤖 AI-fixed environment issues" if res["ai_applied"] else "submitted")
+          + f" ({final['passed']}/{len(final['checkpoints'])} checkpoints)")
+    return report
+
+
+@app.get("/api/labs/{lab_id}/compat/{student}")
+def compat_report(lab_id: str, student: str):
+    with db() as c:
+        row = c.execute("SELECT data FROM compat WHERE lab_id=? AND student=?", (lab_id, student)).fetchone()
+    if not row:
+        raise HTTPException(404, "no submission report")
+    return json.loads(row["data"])
+
+
+# --------------------------------------------------------------------------- #
+# pages                                                                       #
+# --------------------------------------------------------------------------- #
+@app.get("/login", response_class=HTMLResponse)
+def login_page():
+    return (BASE / "static" / "login.html").read_text(encoding="utf-8")
+
+
 @app.get("/", response_class=HTMLResponse)
-def index():
+def index(request: Request):
+    if not current_user(request):
+        return RedirectResponse("/login")
     return (BASE / "static" / "index.html").read_text(encoding="utf-8")

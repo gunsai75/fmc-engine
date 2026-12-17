@@ -238,3 +238,50 @@ def grading_feedback(lab_title: str, student: str, results: list[dict], issues: 
         return "All grading tests pass in the reference environment. Clean, reproducible work."
     names = ", ".join(r["description"] or r["test"] for r in failed)
     return f"Lost points on: {names}. Re-run `fmc check` locally inside `fmc start` and compare with the checkpoint hints."
+
+
+def adjust_lab(current_yaml: str, instruction: str) -> dict:
+    """Instructor copilot: apply a plain-English change to the current lab.yaml."""
+    prompt = (f"Current lab.yaml:\n```yaml\n{current_yaml}\n```\nInstructor request: {instruction}\n\n"
+              "Apply the request. Keep the same schema and every unrelated field unchanged; pin packages with ==. "
+              "Return ONLY the full updated YAML in one ```yaml block, then one line starting with 'NOTE:' "
+              "explaining compatibility risks for students (e.g. API changes between versions).")
+    out = ask(prompt, INSTRUCTOR_SYSTEM, max_tokens=1800)
+    if out:
+        m = re.search(r"```(?:yaml)?\n(.*?)```", out, flags=re.S)
+        note = re.search(r"NOTE:(.*)", out)
+        if m:
+            return {"lab_yaml": m.group(1), "note": note.group(1).strip() if note else "", "source": "groq"}
+    return _rule_adjust(current_yaml, instruction)
+
+
+def _rule_adjust(current_yaml: str, instruction: str) -> dict:
+    import yaml
+    data = yaml.safe_load(current_yaml)
+    env = data.setdefault("environment", {})
+    pkgs = env.setdefault("packages", [])
+    notes = []
+    ins = instruction.lower()
+    m = re.search(r"python\s*(3\.\d+)", ins)
+    if m:
+        env["python"] = m.group(1)
+        notes.append(f"Python → {m.group(1)}")
+    for name, ver in re.findall(r"([a-z][a-z0-9_\-]+)\s*(?:==|to|version)?\s*v?(\d+\.\d+(?:\.\d+)?)", ins):
+        if name in ("python", "to", "version"):
+            continue
+        name = "scikit-learn" if name in ("sklearn", "scikit") else name
+        pkgs[:] = [p for p in pkgs if p.split("==")[0].lower() != name]
+        pkgs.append(f"{name}=={ver}")
+        notes.append(f"{name} → {ver}")
+    for name in re.findall(r"add\s+([a-z][a-z0-9_\-]+)", ins):
+        if name in _KNOWN_PINS and not any(p.startswith(name + "==") for p in pkgs):
+            pkgs.append(f"{name}=={_KNOWN_PINS[name]}")
+            notes.append(f"added {name}")
+    if "jupyter" in ins:
+        env["jupyter"] = "no jupyter" not in ins and "disable" not in ins
+        notes.append(f"jupyter {'on' if env['jupyter'] else 'off'}")
+    pkgs.sort()
+    return {"lab_yaml": yaml.safe_dump(data, sort_keys=False, allow_unicode=True),
+            "note": ("Changed: " + ", ".join(notes) + ". Rebuild the image so all students get it.") if notes
+            else "No change recognised offline; set GROQ_API_KEY for free-form edits.",
+            "source": "offline-rules"}
