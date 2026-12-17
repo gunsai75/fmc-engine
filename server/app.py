@@ -151,7 +151,7 @@ def lab_detail(lab_id: str):
     img = lab.image_tag()
     return {"lab": lab.model_dump(), "yaml": text, "env_hash": lab.env_hash(), "image": img,
             "image_built": envbuilder.docker_available() and envbuilder.image_exists(img),
-            "dockerfile": envbuilder.dockerfile(lab)}
+            "dockerfile": envbuilder.dockerfile(lab, root)}
 
 
 @app.get("/api/labs/{lab_id}/datasets/{name}")

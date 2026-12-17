@@ -89,7 +89,7 @@ def build(lab_dir: str = typer.Option(".", "--lab"), force: bool = typer.Option(
     con.rule(f"[bold]FMC build[/] {lab.id}")
     if not envbuilder.docker_available():
         envbuilder.lock(lab, root)
-        (root / "Dockerfile").write_text(envbuilder.dockerfile(lab))
+        (root / "Dockerfile").write_text(envbuilder.dockerfile(lab, root))
         con.print("[yellow]Docker is not running: wrote requirements.lock + Dockerfile only.[/]")
         raise typer.Exit(1)
     tag = envbuilder.build(lab, root, force=force, log=lambda m: con.print(f"  {m}"))
