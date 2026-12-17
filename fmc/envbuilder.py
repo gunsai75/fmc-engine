@@ -14,18 +14,14 @@ import subprocess
 import tempfile
 
 from .labspec import Lab
+from .sandbox.docker_utils import _docker_available
 
 LOCK_FILE = "requirements.lock"
 BASE_PACKAGES = ["pytest==8.3.3"]  # always present: checkpoints + grading use pytest
 
 
 def docker_available() -> bool:
-    if not shutil.which("docker"):
-        return False
-    try:
-        return subprocess.run(["docker", "info"], capture_output=True, timeout=15).returncode == 0
-    except Exception:
-        return False
+    return _docker_available()  # Phoenix helper
 
 
 def image_exists(tag: str) -> bool:

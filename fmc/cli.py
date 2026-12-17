@@ -110,13 +110,19 @@ def publish(lab_dir: str = typer.Option(".", "--lab"), server: Optional[str] = N
 def doctor(lab_dir: str = typer.Option(".", "--lab"),
            python: Optional[str] = typer.Option(None, help="Interpreter to inspect (default: this one)"),
            fix: bool = typer.Option(False, help="Restore official datasets from the server"),
+           container: bool = typer.Option(False, "--container", help="Check the lab container instead of this laptop"),
            explain: bool = typer.Option(True, help="Ask the AI guide to explain problems")):
     """Student: check this machine against lab.yaml (packages, datasets, paths)."""
     lab, root = load_lab(lab_dir)
     cfg = _cfg(root)
     if fix:
         _fix_datasets(lab, root, cfg)
-    rep = run_doctor(lab, root, python)
+    image = None
+    if container:
+        if not envbuilder.image_exists(lab.image_tag()):
+            envbuilder.build(lab, root, log=lambda m: con.print(f"  {m}"))
+        image = lab.image_tag()
+    rep = run_doctor(lab, root, python, image)
     con.rule(f"[bold]FMC doctor[/] {lab.title}")
     t = Table(show_header=True, header_style="bold", box=None, padding=(0, 1))
     t.add_column(""), t.add_column("Check"), t.add_column("Result")

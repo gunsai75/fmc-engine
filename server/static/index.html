@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FMC Engine · Lab Dashboard</title>
+<style>
+:root{--bg:#0b0f17;--panel:#121826;--panel2:#182033;--line:#253049;--text:#e6ebf5;--mut:#8b97b0;
+--ok:#22c55e;--okbg:#0f2e1c;--bad:#ef4444;--badbg:#3a1414;--warn:#f59e0b;--warnbg:#3a2a0c;--acc:#7c9cff;--acc2:#38bdf8}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{display:flex;align-items:center;gap:16px;padding:12px 24px;border-bottom:1px solid var(--line);background:#0d1320;position:sticky;top:0;z-index:5}
+.logo{font-weight:800;font-size:18px;letter-spacing:.3px}.logo span{color:var(--acc)}
+.sub{color:var(--mut);font-size:12px}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:999px;font-size:12px;border:1px solid var(--line);background:var(--panel2);white-space:nowrap}
+.pill.ok{background:var(--okbg);border-color:#1d5c37;color:#86efac}.pill.bad{background:var(--badbg);border-color:#6b2020;color:#fca5a5}
+.pill.warn{background:var(--warnbg);border-color:#6b4a10;color:#fcd34d}.pill.acc{color:#c7d2fe;border-color:#3b4a7a}
+.spacer{flex:1}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}.seg button{background:transparent;color:var(--mut);border:0;padding:6px 14px;cursor:pointer;font:inherit}
+.seg button.on{background:var(--acc);color:#0b0f17;font-weight:700}
+main{padding:20px 24px;max-width:1400px;margin:0 auto}
+.tabs{display:flex;gap:4px;margin-bottom:16px}.tabs button{background:transparent;border:0;color:var(--mut);padding:8px 14px;border-radius:8px;cursor:pointer;font:inherit}
+.tabs button.on{background:var(--panel2);color:var(--text)}
+.grid{display:grid;gap:16px}.g4{grid-template-columns:repeat(4,1fr)}.g2{grid-template-columns:2fr 1fr}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+.card h3{margin:0 0 12px;font-size:14px;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:.6px}
+.stat{font-size:28px;font-weight:800}.stat small{font-size:13px;color:var(--mut);font-weight:500}
+table{width:100%;border-collapse:collapse}th{color:var(--mut);font-weight:600;text-align:left;font-size:12px;padding:8px;border-bottom:1px solid var(--line)}
+td{padding:8px;border-bottom:1px solid #1b2336;vertical-align:top}
+.cp{width:30px;height:30px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:13px}
+.cp.y{background:var(--okbg);color:var(--ok);border:1px solid #1d5c37}.cp.n{background:#1a2132;color:#4b5875;border:1px solid var(--line)}
+.cp.f{background:var(--badbg);color:var(--bad);border:1px solid #6b2020}
+.bar{height:8px;background:#1a2132;border-radius:99px;overflow:hidden;min-width:90px}.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--acc),var(--acc2))}
+.feed{max-height:520px;overflow:auto}.ev{display:flex;gap:10px;padding:7px 0;border-bottom:1px solid #1b2336;font-size:13px}
+.ev b{color:var(--acc)}.ev .t{color:var(--mut);font-size:11px;min-width:56px}
+.flash{animation:fl 1.6s ease-out}@keyframes fl{from{background:#1f3b2a}to{background:transparent}}
+button.btn{background:var(--acc);color:#0b0f17;border:0;border-radius:8px;padding:8px 14px;font-weight:700;cursor:pointer;font:inherit;font-weight:700}
+button.btn.ghost{background:transparent;color:var(--text);border:1px solid var(--line)}button.btn:disabled{opacity:.5;cursor:default}
+textarea,input,select{width:100%;background:#0d1320;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:10px;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
+select,input{font-family:inherit;font-size:14px}
+pre{background:#0d1320;border:1px solid var(--line);border-radius:8px;padding:10px;overflow:auto;font-size:12px;white-space:pre-wrap;margin:6px 0}
+.ai{border:1px solid #1e4f6b;background:linear-gradient(180deg,#0e2232,#0d1726);border-radius:10px;padding:12px 14px;margin-top:8px}
+.ai .h{color:var(--acc2);font-weight:700;font-size:12px;margin-bottom:4px}
+.mut{color:var(--mut)}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.click{cursor:pointer}.hide{display:none!important}
+.modal{position:fixed;inset:0;background:#000a;display:flex;align-items:center;justify-content:center;z-index:9}
+.modal .card{width:min(760px,92vw);max-height:86vh;overflow:auto}
+ul.chk{list-style:none;padding:0;margin:0}ul.chk li{display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-bottom:1px solid #1b2336}
+.req{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:16px}
+.req .card{padding:12px 14px}.req b{display:block;margin-bottom:2px}
+</style>
+</head>
+<body>
+<header>
+  <div><div class="logo">FMC <span>Engine</span></div><div class="sub">Frictionless · Modular · Containerized</div></div>
+  <div><div id="labTitle" style="font-weight:700"></div><div class="sub" id="labCourse"></div></div>
+  <div class="spacer"></div>
+  <span class="pill acc" id="envPill" title="Same hash = identical environment for every student and the grader"></span>
+  <span class="pill" id="aiPill"></span>
+  <div class="seg"><button id="roleProf" class="on" onclick="setRole('prof')">Professor</button><button id="roleStud" onclick="setRole('stud')">Student</button></div>
+</header>
+<main>
+  <!-- PROFESSOR -->
+  <section id="prof">
+    <div class="tabs"><button class="on" data-t="live">Live progress</button><button data-t="grades">Gradebook</button><button data-t="config">Lab config &amp; Copilot</button></div>
+    <div id="t-live">
+      <div class="grid g4" style="margin-bottom:16px">
+        <div class="card"><h3>Students</h3><div class="stat" id="sStudents">0</div></div>
+        <div class="card"><h3>Environment</h3><div class="stat" id="sEnv">0 <small>green</small></div></div>
+        <div class="card"><h3>Checkpoints done</h3><div class="stat" id="sCp">0%</div></div>
+        <div class="card"><h3>Submissions</h3><div class="stat" id="sSub">0</div></div>
+      </div>
+      <div class="grid g2">
+        <div class="card"><h3>Checkpoint progress (live)</h3><table><thead id="mHead"></thead><tbody id="mBody"></tbody></table></div>
+        <div class="card"><h3>Activity</h3><div class="feed" id="feed"></div></div>
+      </div>
+    </div>
+    <div id="t-grades" class="hide">
+      <div class="card" style="margin-bottom:16px">
+        <div class="row"><button class="btn" id="gradeBtn" onclick="runGrading()">Grade all submissions in identical container</button>
+          <span id="gradeState" class="mut"></span><div class="spacer"></div>
+          <a class="btn ghost" style="text-decoration:none;padding:8px 14px;border-radius:8px" id="csvLink" href="#">Download CSV</a></div>
+      </div>
+      <div class="card"><h3>Gradebook</h3><table><thead><tr><th>Student</th><th>Score</th><th>Tests</th><th>Environment</th><th>Issues</th><th style="width:40%">AI-suggested feedback</th></tr></thead><tbody id="gBody"></tbody></table></div>
+    </div>
+    <div id="t-config" class="hide">
+      <div class="grid" style="grid-template-columns:1fr 1fr">
+        <div class="card"><h3>lab.yaml (single source of truth)</h3>
+          <textarea id="yaml" rows="26" spellcheck="false"></textarea>
+          <div class="row" style="margin-top:10px"><button class="btn" onclick="saveYaml()">Save config</button><span id="yamlMsg" class="mut"></span></div>
+          <details style="margin-top:10px"><summary class="mut click">Generated Dockerfile</summary><pre id="dockerfile"></pre></details>
+        </div>
+        <div class="card"><h3>🤖 Instructor Copilot</h3>
+          <p class="mut" style="margin-top:0">Describe the experiment in plain English. Copilot drafts lab.yaml (pinned packages, datasets, checkpoints, grading) and a step-by-step student guide.</p>
+          <textarea id="desc" rows="4">Week 5 lab: students load a CSV of student exam scores, handle missing values, plot score distributions with matplotlib, and fit a linear regression predicting final score from study hours. Python 3.11, pandas, scikit-learn.</textarea>
+          <div class="row" style="margin-top:10px"><button class="btn" id="draftBtn" onclick="draftLab()">Draft lab</button><span id="draftMsg" class="mut"></span></div>
+          <div id="draftOut" class="hide"><h3 style="margin-top:16px">Draft lab.yaml</h3><pre id="draftYaml"></pre><h3>Student guide</h3><pre id="draftGuide"></pre></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- STUDENT -->
+  <section id="stud" class="hide">
+    <div class="grid" style="grid-template-columns:1fr 2fr">
+      <div class="card"><h3>I am</h3><select id="who" onchange="renderStudent()"></select>
+        <div style="margin-top:16px"><h3>Environment check</h3><div id="sDoctor" class="mut">Run <code>fmc doctor</code> in your lab folder.</div></div>
+        <div style="margin-top:16px"><h3>Commands</h3><pre>fmc doctor      # is my laptop OK?
+fmc doctor --fix  # restore official datasets
+fmc start       # open the lab container
+fmc check       # run checkpoints
+fmc submit      # hand in</pre></div>
+      </div>
+      <div class="card"><h3>Your checkpoints</h3><ul class="chk" id="sChk"></ul></div>
+    </div>
+  </section>
+</main>
+<div id="modal" class="modal hide" onclick="if(event.target===this)this.classList.add('hide')"><div class="card" id="modalBody"></div></div>
+<script>
+const LAB = new URLSearchParams(location.search).get('lab') || 'iris-lab';
+let D = null, role = 'prof', seenEv = 0, hints = {};
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const md = s => esc(s).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\n/g,'<br>');
+const ago = t => { if(!t) return '–'; const s = Math.round(Date.now()/1000 - t); return s<60? s+'s ago' : s<3600? Math.round(s/60)+'m ago' : Math.round(s/3600)+'h ago'; };
+async function api(path, opt={}) { const r = await fetch(path, {headers:{'Content-Type':'application/json'}, ...opt}); if(!r.ok) throw new Error((await r.text())); return r.json(); }
+
+function setRole(r){ role=r; $('prof').classList.toggle('hide', r!=='prof'); $('stud').classList.toggle('hide', r!=='stud');
+  $('roleProf').classList.toggle('on', r==='prof'); $('roleStud').classList.toggle('on', r==='stud'); render(); }
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x===b));
+  ['live','grades','config'].forEach(t => $('t-'+t).classList.toggle('hide', t!==b.dataset.t));
+  if (b.dataset.t==='config') loadConfig();
+});
+
+async function refresh(){ try { D = await api(`/api/labs/${LAB}/dashboard`); render(); } catch(e){ console.log(e); } }
+function render(){ if(!D) return; const L = D.lab;
+  $('labTitle').textContent = L.title; $('labCourse').textContent = L.course;
+  $('envPill').textContent = 'env ' + D.env_hash; $('aiPill').textContent = D.ai==='groq' ? '🤖 AI: Groq' : '🤖 AI: offline rules';
+  $('csvLink').href = `/api/labs/${LAB}/gradebook.csv`;
+  if (role==='prof') renderProf(); else renderStudent(); }
+
+function docPill(d){ if(!d) return '<span class="pill">not checked</span>';
+  return d.ok ? '<span class="pill ok">✔ env green</span>' : `<span class="pill bad">✘ ${d.issues.length} issue${d.issues.length>1?'s':''}</span>`; }
+
+function renderProf(){ const L = D.lab, S = D.students;
+  $('sStudents').textContent = S.length;
+  $('sEnv').innerHTML = `${S.filter(s=>s.doctor&&s.doctor.ok).length}<small> / ${S.length} green</small>`;
+  const tot = S.length*L.checkpoints.length, done = S.reduce((a,s)=>a+s.done,0);
+  $('sCp').innerHTML = `${tot?Math.round(100*done/tot):0}%<small> (${done}/${tot})</small>`;
+  $('sSub').textContent = S.filter(s=>s.submitted).length;
+  $('mHead').innerHTML = '<tr><th>Student</th><th>Environment</th>' + L.checkpoints.map(c=>`<th title="${esc(c.title)}">${c.id.toUpperCase()}</th>`).join('') + '<th>Progress</th><th>Last seen</th></tr>';
+  $('mBody').innerHTML = S.map(s => `<tr>
+    <td><b>${esc(s.student)}</b></td>
+    <td class="click" onclick="showDoctor('${esc(s.student)}')">${docPill(s.doctor)}</td>
+    ${L.checkpoints.map(c => { const x = s.checkpoints[c.id]; const tried = s.mode || x.error;
+      return `<td><span class="cp ${x.passed?'y':(tried?'f':'n')}" title="${esc(c.title)}">${x.passed?'✔':(tried?'✘':'·')}</span></td>`}).join('')}
+    <td><div class="bar"><i style="width:${100*s.done/L.checkpoints.length}%"></i></div><span class="mut" style="font-size:12px">${s.done}/${L.checkpoints.length}</span></td>
+    <td class="mut">${ago(s.last_seen)}</td></tr>`).join('') || '<tr><td colspan="9" class="mut">No students yet. Students run <code>fmc join</code>.</td></tr>';
+  const maxId = Math.max(0, ...D.events.map(e=>e.id));
+  $('feed').innerHTML = D.events.map(e => `<div class="ev ${e.id>seenEv&&seenEv?'flash':''}"><span class="t">${ago(e.ts)}</span><div><b>${esc(e.student)}</b> ${esc(e.text)}</div></div>`).join('');
+  seenEv = maxId;
+  // gradebook
+  const g = D.grading || {};
+  $('gradeState').textContent = g.state==='running' ? `Grading ${g.done}/${g.total} in ${g.image}… (${g.current||''})` :
+     g.state==='done' ? `Done: ${g.total} submissions graded in ${g.image} in ${Math.round(g.finished-g.started)}s` : g.state==='error' ? 'Error: '+g.error : '';
+  $('gradeBtn').disabled = g.state==='running';
+  const G = S.filter(s=>s.grade);
+  $('gBody').innerHTML = G.map(s => { const r = s.grade, pct = r.score/r.total;
+    return `<tr><td><b>${esc(s.student)}</b></td>
+     <td><span class="pill ${pct===1?'ok':pct>0.5?'warn':'bad'}">${r.score}/${r.total}</span></td>
+     <td class="click" onclick="showGrade('${esc(s.student)}')">${r.tests.map(t=>`<span class="cp ${t.passed?'y':'f'}" title="${esc(t.description)} (${t.points} pts)" style="width:24px;height:24px;margin-right:2px">${t.passed?'✔':'✘'}</span>`).join('')}</td>
+     <td><span class="pill acc" title="${esc(r.image)}">${r.mode==='container'?'🐳 '+esc(r.env_hash):'local'}</span></td>
+     <td>${r.issues.map(i=>`<span class="pill bad" title="${esc(i.file)}:${i.line}">hardcoded path</span>`).join(' ') || '<span class="mut">none</span>'}</td>
+     <td>${md(r.feedback)}</td></tr>`}).join('') || '<tr><td colspan="6" class="mut">No grades yet.</td></tr>';
+}
+
+function showDoctor(name){ const s = D.students.find(x=>x.student===name); if(!s||!s.doctor) return;
+  const d = s.doctor; $('modalBody').innerHTML = `<h3>${esc(name)} · environment report</h3><div class="mut">${esc(d.platform||'')}</div>
+   ${d.issues.length? '<ul>'+d.issues.map(i=>`<li>${esc(issueText(i))}</li>`).join('')+'</ul>' : '<p>All checks green.</p>'}
+   ${d.explanation? `<div class="ai"><div class="h">🤖 FMC Guide explained to the student</div>${md(d.explanation)}</div>`:''}`;
+  $('modal').classList.remove('hide'); }
+function showGrade(name){ const r = D.students.find(x=>x.student===name).grade;
+  $('modalBody').innerHTML = `<h3>${esc(name)} · ${r.score}/${r.total} · graded in ${esc(r.image)}</h3>` + r.tests.map(t=>`<div style="margin:10px 0"><b>${t.passed?'✔':'✘'} ${esc(t.description)}</b> <span class="mut">${t.earned}/${t.points} pts</span>${t.error?`<pre>${esc(t.error)}</pre>`:''}</div>`).join('');
+  $('modal').classList.remove('hide'); }
+function issueText(i){ return {package_version:`${i.name} ${i.found} installed, lab needs ${i.expected}`, package_missing:`${i.name} missing (needs ${i.expected})`,
+  python_version:`Python ${i.found}, lab uses ${i.expected}`, dataset_hash:`${i.name} differs from official v${i.expected_version} (sha256 mismatch)`,
+  dataset_missing:`${i.name} missing at ${i.path}`, dataset_rows:`${i.name} has ${i.found} rows, expected ${i.expected}`,
+  hardcoded_path:`${i.file}:${i.line} hardcoded path ${i.path}`}[i.kind] || JSON.stringify(i); }
+
+async function runGrading(){ try { await api(`/api/labs/${LAB}/grade-run`, {method:'POST'}); refresh(); } catch(e){ $('gradeState').textContent = e.message; } }
+
+async function loadConfig(){ const r = await api(`/api/labs/${LAB}`); $('yaml').value = r.yaml; $('dockerfile').textContent = r.dockerfile;
+  $('yamlMsg').textContent = `image ${r.image} ${r.image_built?'(built ✔)':'(not built: run fmc build)'}`; }
+async function saveYaml(){ try { const r = await api(`/api/labs/${LAB}`, {method:'PUT', body: JSON.stringify({yaml: $('yaml').value})});
+  $('yamlMsg').textContent = `Saved. env hash ${r.env_hash} → image ${r.image}`; loadConfig(); refresh(); } catch(e){ $('yamlMsg').textContent = e.message.slice(0,200); } }
+async function draftLab(){ $('draftBtn').disabled = true; $('draftMsg').textContent = 'Drafting…';
+  try { const r = await api('/api/copilot/draft', {method:'POST', body: JSON.stringify({description: $('desc').value})});
+    $('draftYaml').textContent = r.lab_yaml; $('draftGuide').textContent = r.guide_md || ''; $('draftOut').classList.remove('hide'); $('draftMsg').textContent = 'via ' + r.source;
+  } catch(e){ $('draftMsg').textContent = e.message; } $('draftBtn').disabled = false; }
+
+function renderStudent(){ const sel = $('who'), cur = sel.value;
+  sel.innerHTML = D.students.map(s=>`<option ${s.student===cur?'selected':''}>${esc(s.student)}</option>`).join('');
+  const s = D.students.find(x=>x.student===sel.value); if(!s) { $('sChk').innerHTML = '<li class="mut">No students yet.</li>'; return; }
+  $('sDoctor').innerHTML = s.doctor ? (docPill(s.doctor) + (s.doctor.issues.length? '<ul>'+s.doctor.issues.map(i=>`<li>${esc(issueText(i))}</li>`).join('')+'</ul>':'') +
+     (s.doctor.explanation && !s.doctor.ok ? `<div class="ai"><div class="h">🤖 FMC Guide</div>${md(s.doctor.explanation)}</div>`:'')) : 'Run <code>fmc doctor</code> in your lab folder.';
+  $('sChk').innerHTML = D.lab.checkpoints.map(c => { const x = s.checkpoints[c.id]; const key = s.student+'/'+c.id;
+    return `<li><span class="cp ${x.passed?'y':(x.error?'f':'n')}">${x.passed?'✔':(x.error?'✘':'·')}</span><div style="flex:1">
+      <b>${esc(c.title)}</b> <span class="mut">${c.id}</span>
+      ${x.passed? '' : `<div class="row" style="margin-top:6px"><button class="btn ghost" onclick="askHint('${esc(s.student)}','${c.id}')">🤖 Ask FMC Guide for a hint</button></div>`}
+      ${hints[key]? `<div class="ai"><div class="h">🤖 FMC Guide</div>${md(hints[key])}</div>`:''}</div></li>`}).join(''); }
+async function askHint(student, cp){ hints[student+'/'+cp] = 'Thinking…'; renderStudent();
+  try { const r = await api('/api/assist/hint', {method:'POST', body: JSON.stringify({lab_id: LAB, student, checkpoint: cp})}); hints[student+'/'+cp] = r.text; }
+  catch(e){ hints[student+'/'+cp] = 'Error: '+e.message; } renderStudent(); }
+
+refresh(); setInterval(refresh, 2000);
+</script>
+</body>
+</html>

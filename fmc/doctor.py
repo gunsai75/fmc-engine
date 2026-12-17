@@ -36,8 +36,9 @@ _PATH_PATTERNS = [
 _SKIP_DIRS = {".venv", "venv", "env", ".git", "tests", "__pycache__", ".fmc", "node_modules", ".ipynb_checkpoints"}
 
 
-def probe_python(python: str, names: list[str]) -> dict:
-    r = subprocess.run([python, "-c", _PROBE, json.dumps(names)], capture_output=True, text=True, timeout=60)
+def probe_python(python: str, names: list[str], image: str | None = None) -> dict:
+    cmd = ["docker", "run", "--rm", "--network", "none", image, "python"] if image else [python]
+    r = subprocess.run([*cmd, "-c", _PROBE, json.dumps(names)], capture_output=True, text=True, timeout=60)
     if r.returncode != 0:
         raise RuntimeError(f"could not inspect {python}: {r.stderr.strip()}")
     return json.loads(r.stdout)
@@ -47,7 +48,8 @@ def scan_paths(workspace: pathlib.Path, lab: Lab) -> list[dict]:
     issues = []
     ds_by_file = {pathlib.PurePosixPath(d.path).name: d.path for d in lab.datasets}
     files = [p for p in workspace.rglob("*") if p.suffix in (".py", ".ipynb") and p.is_file()
-             and not (set(p.relative_to(workspace).parts[:-1]) & _SKIP_DIRS)]
+             and not any(part in _SKIP_DIRS or part.startswith(".") or part == "site-packages"
+                        for part in p.relative_to(workspace).parts[:-1])]
     for f in sorted(files):
         try:
             text = f.read_text(encoding="utf-8", errors="ignore")
@@ -65,7 +67,7 @@ def scan_paths(workspace: pathlib.Path, lab: Lab) -> list[dict]:
     return issues
 
 
-def run_doctor(lab: Lab, root: pathlib.Path, python: str | None = None) -> dict:
+def run_doctor(lab: Lab, root: pathlib.Path, python: str | None = None, image: str | None = None) -> dict:
     checks: list[dict] = []
 
     def add(category, ok, message, issue=None, level="fail"):
@@ -74,7 +76,9 @@ def run_doctor(lab: Lab, root: pathlib.Path, python: str | None = None) -> dict:
 
     # 1. interpreter + packages
     pins = lab.pinned()
-    info = probe_python(python or sys.executable, list(pins))
+    info = probe_python(python or sys.executable, list(pins), image)
+    if image:
+        info["platform"] = f"lab container {image}"
     want_py = lab.environment.python
     have_py = ".".join(info["python"].split(".")[:2])
     add("python", have_py == want_py, f"Python {info['python']} (lab: {want_py})",

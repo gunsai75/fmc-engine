@@ -10,6 +10,9 @@ import pathlib
 import re
 import subprocess
 import sys
+import uuid
+
+from .sandbox.docker_utils import _slug, _stop_and_remove_container
 
 _RESULT = re.compile(r"^(\S+::\S+)\s+(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)", re.M)
 _RESULT_ALT = re.compile(r"^(PASSED|FAILED|ERROR)\s+(\S+::\S+)", re.M)
@@ -28,8 +31,10 @@ def run_pytest(workspace: pathlib.Path, targets: list[str], image: str | None, t
                mounts: list[tuple[pathlib.Path, str]] | None = None, read_only: bool = False) -> dict:
     args = ["-v", "-rA", "-p", "no:cacheprovider", "--tb=short", "--color=no", *targets]
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    name = None
     if image:
-        cmd = ["docker", "run", "--rm", "--network", "none", "--memory", "1g", "--cpus", "1",
+        name = "fmc-" + _slug(workspace.name)[:40] + "-" + uuid.uuid4().hex[:6]
+        cmd = ["docker", "run", "--rm", "--name", name, "--network", "none", "--memory", "1g", "--cpus", "1",
                "--security-opt", "no-new-privileges", "-e", "PYTHONDONTWRITEBYTECODE=1",
                "-v", f"{workspace.resolve()}:/workspace{':ro' if read_only else ''}", "-w", "/workspace"]
         for host, target in mounts or []:
@@ -49,6 +54,8 @@ def run_pytest(workspace: pathlib.Path, targets: list[str], image: str | None, t
         out = (e.stdout or b"").decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
         out += f"\n[fmc] TIMEOUT after {timeout}s"
         code = -1
+        if name:  # Phoenix cleanup: never leave a runaway container behind
+            _stop_and_remove_container(name)
     return {"returncode": code, "output": out, "results": parse(out), "mode": "container" if image else "local"}
 
 
