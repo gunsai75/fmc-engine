@@ -52,7 +52,7 @@ def lock(lab: Lab, root: pathlib.Path) -> tuple[pathlib.Path, str]:
             src = pathlib.Path(td) / "requirements.in"
             src.write_text(req_in)
             cmd = [uv, "pip", "compile", str(src), "--python-version", lab.environment.python,
-                   "--universal", "--generate-hashes", "--quiet", "-o", str(out),
+                   "--universal", "--generate-hashes", "--no-annotate", "--quiet", "-o", str(out),
                    "--custom-compile-command", "fmc build"]
             r = subprocess.run(cmd, capture_output=True, text=True)
             if r.returncode == 0:
