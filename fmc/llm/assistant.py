@@ -285,3 +285,54 @@ def _rule_adjust(current_yaml: str, instruction: str) -> dict:
             "note": ("Changed: " + ", ".join(notes) + ". Rebuild the image so all students get it.") if notes
             else "No change recognised offline; set GROQ_API_KEY for free-form edits.",
             "source": "offline-rules"}
+
+
+# Known-good pins per Python version (prebuilt wheels on Linux x86_64/aarch64).
+_COMPAT_PINS = {
+    "3.10": {"numpy": "1.26.4", "pandas": "2.2.2", "scikit-learn": "1.5.1", "matplotlib": "3.9.2", "scipy": "1.14.1"},
+    "3.11": {"numpy": "1.26.4", "pandas": "2.2.2", "scikit-learn": "1.5.1", "matplotlib": "3.9.2", "scipy": "1.14.1"},
+    "3.12": {"numpy": "1.26.4", "pandas": "2.2.2", "scikit-learn": "1.5.1", "matplotlib": "3.9.2", "scipy": "1.14.1"},
+    "3.13": {"numpy": "2.1.3", "pandas": "2.2.3", "scikit-learn": "1.5.2", "matplotlib": "3.9.2", "scipy": "1.14.1"},
+}
+
+
+def fix_environment(current_yaml: str, error: str) -> dict:
+    """Copilot: explain why the environment can't be built and propose compatible pins."""
+    prompt = (f"This lab.yaml failed the pre-build check (every package must have a prebuilt wheel for the "
+              f"chosen Python on Linux):\n```yaml\n{current_yaml}\n```\nResolver error:\n{error}\n\n"
+              "Return the corrected full YAML in one ```yaml block changing ONLY package versions (keep the Python "
+              "version the instructor chose), then a line starting 'NOTE:' explaining in 2 sentences what was wrong "
+              "and what students' code may need to watch for after the upgrade.")
+    out = ask(prompt, INSTRUCTOR_SYSTEM, max_tokens=1800)
+    if out:
+        m = re.search(r"```(?:yaml)?\n(.*?)```", out, flags=re.S)
+        note = re.search(r"NOTE:(.*)", out, flags=re.S)
+        if m:
+            return {"lab_yaml": m.group(1), "note": note.group(1).strip() if note else "", "source": "groq"}
+    import yaml
+    data = yaml.safe_load(current_yaml)
+    env = data.get("environment", {})
+    py = str(env.get("python", "3.11"))
+    table = _COMPAT_PINS.get(py)
+    if not table:
+        return {"lab_yaml": current_yaml, "note": f"No known-good pins for Python {py}; try 3.11-3.13.",
+                "source": "offline-rules"}
+    changed = []
+    new = []
+    for p in env.get("packages", []):
+        name = p.split("==")[0].strip().lower()
+        if name in table and p != f"{name}=={table[name]}":
+            new.append(f"{name}=={table[name]}")
+            changed.append(f"{p} → {name}=={table[name]}")
+        else:
+            new.append(p)
+    env["packages"] = new
+    m = re.search(r"numpy==1\.\d+", error)
+    why = (f"Python {py} has no prebuilt wheels for some pinned versions"
+           + (" (numpy 1.x supports Python ≤ 3.12)" if py == "3.13" else "")
+           + ", so Docker would try to compile them from source and fail.")
+    return {"lab_yaml": yaml.safe_dump(data, sort_keys=False, allow_unicode=True),
+            "note": why + " Suggested: " + ("; ".join(changed) or "no changes found") +
+                    (". numpy 2 removed aliases like np.float; the AI compatibility agent fixes those in submissions."
+                     if any("numpy==2" in c for c in changed) else ""),
+            "source": "offline-rules"}

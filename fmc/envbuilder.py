@@ -8,6 +8,7 @@ byte-identical environment.
 from __future__ import annotations
 
 import os
+import re
 import pathlib
 import shutil
 import subprocess
@@ -72,6 +73,57 @@ def lock(lab: Lab, root: pathlib.Path) -> tuple[pathlib.Path, str]:
     return out, "fallback (top-level pins)"
 
 
+class BuildError(RuntimeError):
+    def __init__(self, summary: str, log: str):
+        super().__init__(summary)
+        self.summary, self.log = summary, log
+
+
+_KEY = re.compile(r"(ERROR|error:|Error:|×|╰─>|No matching distribution|Could not find a version|"
+                  r"Unknown compiler|unsatisfiable|requires a different Python|failed to solve|exit code)", re.I)
+
+
+def key_error_lines(log: str, limit: int = 14) -> str:
+    """Pull the lines that explain a docker/pip failure out of a long build log."""
+    out = []
+    for line in log.splitlines():
+        line = re.sub(r"^(#\d+ )?[\d.]+ +", "", line).strip()
+        if _KEY.search(line) and line not in out and "WARNING" not in line:
+            out.append(line[:220])
+    head = []
+    pkg = re.findall(r"╰─> ([A-Za-z0-9_.\-]+)\s*$", log, flags=re.M)
+    if pkg:
+        head.append(f"FAILING PACKAGE: {pkg[-1]}")
+    if "Unknown compiler" in log or "gcc" in log and "No such file" in log:
+        head.append("REASON: no prebuilt wheel for this Python version, so pip tried to compile from source "
+                    "and the slim image has no C compiler")
+    elif "No matching distribution" in log or "Could not find a version" in log:
+        head.append("REASON: this version does not exist for the chosen Python / platform")
+    return "\n".join(head + ["", *out[-limit:]]).strip() or log[-1500:]
+
+
+def validate(lab: Lab) -> tuple[bool, str]:
+    """Pre-flight: every pin must resolve to a prebuilt wheel for the chosen Python on Linux.
+
+    Catches e.g. numpy==1.26.4 on Python 3.13 (no wheel -> source build -> fails in a slim image)
+    BEFORE touching the working image or config.
+    """
+    uv = shutil.which("uv")
+    if not uv:
+        return True, "skipped (uv not installed)"
+    with tempfile.TemporaryDirectory() as td:
+        src = pathlib.Path(td) / "requirements.in"
+        src.write_text(requirements_in(lab))
+        r = subprocess.run([uv, "pip", "compile", str(src), "--python-version", lab.environment.python,
+                            "--python-platform", "x86_64-manylinux_2_28", "--only-binary", ":all:",
+                            "--quiet", "-o", str(pathlib.Path(td) / "out.txt")], capture_output=True, text=True)
+    if r.returncode == 0:
+        return True, f"all packages have prebuilt wheels for Python {lab.environment.python}"
+    msg = (r.stderr or r.stdout).strip()
+    msg = "\n".join(l for l in msg.splitlines() if l.strip() and not l.startswith("hint:"))
+    return False, msg[-1500:]
+
+
 def dockerfile(lab: Lab, root: pathlib.Path | None = None) -> str:
     base = os.environ.get("FMC_BASE_IMAGE", f"python:{lab.environment.python}-slim")
     lock_path = (root / LOCK_FILE) if root else None
@@ -127,7 +179,8 @@ def build(lab: Lab, root: pathlib.Path, force: bool = False, log=print) -> str:
         (ctxp / "Dockerfile").write_text(dockerfile(lab, root))
         if os.environ.get("FMC_PIP_CERT"):
             shutil.copy(os.environ["FMC_PIP_CERT"], ctxp / "extra-ca.crt")
-        r = subprocess.run(["docker", "build", "-t", tag, "-t", f"fmc/{lab.id}:latest", str(ctxp)])
+        r = subprocess.run(["docker", "build", "--progress=plain", "-t", tag, "-t", f"fmc/{lab.id}:latest", str(ctxp)],
+                           capture_output=True, text=True)
         if r.returncode != 0:
-            raise RuntimeError("docker build failed")
+            raise BuildError(key_error_lines(r.stdout + r.stderr), r.stdout + r.stderr)
     return tag

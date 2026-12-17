@@ -474,6 +474,51 @@ def rebuild(lab_id: str):
     return _build[lab_id]
 
 
+@app.post("/api/labs/{lab_id}/apply")
+def apply_config(lab_id: str, body: LabIn):
+    """Professor 'Save & rebuild': validate -> build in a staging dir -> only then swap config + image.
+
+    A failed check or build never touches the working lab.yaml / lockfile / image.
+    """
+    import tempfile
+    try:
+        new = parse_lab_text(body.yaml)
+    except Exception as e:
+        return {"ok": False, "stage": "yaml", "error": f"invalid lab.yaml: {e}"}
+    if new.id != lab_id:
+        return {"ok": False, "stage": "yaml", "error": "lab id in yaml does not match this lab"}
+    _, root, _ = get_lab(lab_id)
+    ok, msg = envbuilder.validate(new)
+    if not ok:
+        event(lab_id, "instructor", "config", f"environment check failed for Python {new.environment.python}: config NOT applied")
+        return {"ok": False, "stage": "validate", "error": msg, "suggestion": assistant.fix_environment(body.yaml, msg)}
+    if _build.get(lab_id, {}).get("state") == "running":
+        return {"ok": False, "stage": "busy", "error": "a build is already running"}
+    _build[lab_id] = {"state": "running", "started": time.time(), "image": new.image_tag(), "check": msg}
+    event(lab_id, "instructor", "config", f"pre-check passed ({msg}); building {new.image_tag()}")
+
+    def work():
+        try:
+            with tempfile.TemporaryDirectory(prefix="fmc-stage-") as td:
+                stage = pathlib.Path(td)
+                (stage / "lab.yaml").write_text(body.yaml)
+                tag = envbuilder.build(new, stage, force=True, log=lambda m: _build[lab_id].update(log=m))
+                for f in ("requirements.lock", "Dockerfile"):
+                    shutil.copy(stage / f, root / f)
+            save_lab(body.yaml, root)
+            _build[lab_id].update(state="done", image=tag)
+            event(lab_id, "instructor", "config", f"environment ready: {tag} (all {len(ROSTER)} students now use it)")
+        except Exception as e:
+            key = getattr(e, "summary", str(e))
+            _build[lab_id].update(state="error", error=key,
+                                  suggestion=assistant.fix_environment(body.yaml, key))
+            event(lab_id, "instructor", "config", "build failed: config NOT applied, previous environment kept")
+        _build[lab_id]["finished"] = time.time()
+
+    threading.Thread(target=work, daemon=True).start()
+    return {"ok": True, "stage": "building", "check": msg, "image": new.image_tag()}
+
+
 @app.get("/api/labs/{lab_id}/build")
 def build_status(lab_id: str):
     return _build.get(lab_id, {"state": "idle"})

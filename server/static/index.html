@@ -202,8 +202,8 @@ function renderProf(){ const L = D.lab, S = [...D.students].sort((a,b)=> (b.last
   const maxId = Math.max(0, ...D.events.map(e=>e.id));
   $('feed').innerHTML = D.events.map(e => `<div class="ev ${e.id>seenEv&&seenEv?'flash':''}"><span class="t">${ago(e.ts)}</span><div><b>${esc(e.student)}</b> ${esc(e.text)}</div></div>`).join('');
   seenEv = maxId;
-  const bd = D.build || {}; $('buildMsg').innerHTML = bd.state==='running' ? `🔨 Building ${esc(bd.image)}… ${esc(bd.log||'')}` :
-     bd.state==='done' ? `✔ Environment ${esc(bd.image)} ready for all ${D.students.length} students (${Math.round(bd.finished-bd.started)}s)` : bd.state==='error' ? 'Build failed: '+esc(bd.error) : '';
+  const bd = D.build || {}; const bkey = JSON.stringify([bd.state, bd.finished, bd.log]); if (bkey !== window._bkey) { window._bkey = bkey; $('buildMsg').innerHTML = bd.state==='running' ? `🔨 Building ${esc(bd.image)}… ${esc(bd.log||'')}` :
+     bd.state==='done' ? `✔ Environment ${esc(bd.image)} ready for all ${D.students.length} students (${Math.round(bd.finished-bd.started)}s)` : bd.state==='error' ? buildErr(bd) : ''; }
   // gradebook
   const g = D.grading || {};
   $('gradeState').textContent = g.state==='running' ? `Grading ${g.done}/${g.total} in ${g.image}… (${g.current||''})` :
@@ -237,9 +237,26 @@ async function runGrading(){ try { await api(`/api/labs/${LAB}/grade-run`, {meth
 
 async function loadConfig(){ const r = await api(`/api/labs/${LAB}`); $('yaml').value = r.yaml; $('dockerfile').textContent = r.dockerfile;
   $('yamlMsg').textContent = `image ${r.image} ${r.image_built?'(built ✔)':'(not built: run fmc build)'}`; }
-async function saveYaml(rb){ try { const r = await api(`/api/labs/${LAB}`, {method:'PUT', body: JSON.stringify({yaml: $('yaml').value})});
-  $('yamlMsg').textContent = `Saved. env hash ${r.env_hash} → image ${r.image}`;
-  if (rb) await api(`/api/labs/${LAB}/rebuild`, {method:'POST'}); refresh(); } catch(e){ $('yamlMsg').textContent = e.message.slice(0,200); } }
+let SUGG = null;
+async function saveYaml(rb){ $('yamlMsg').innerHTML = '';
+  try {
+    if (!rb) { const r = await api(`/api/labs/${LAB}`, {method:'PUT', body: JSON.stringify({yaml: $('yaml').value})});
+      $('yamlMsg').textContent = `Saved. env hash ${r.env_hash} → image ${r.image} (not built)`; return refresh(); }
+    $('yamlMsg').textContent = '🔎 Checking that every package has a prebuilt wheel for this Python…';
+    const r = await api(`/api/labs/${LAB}/apply`, {method:'POST', body: JSON.stringify({yaml: $('yaml').value})});
+    if (r.ok) { $('yamlMsg').innerHTML = `<span class="pill ok">✔ pre-check passed</span> ${esc(r.check)}. Building ${esc(r.image)}…`; return refresh(); }
+    SUGG = r.suggestion;
+    $('yamlMsg').innerHTML = `<div class="ai" style="border-color:#6b2020;background:#2a1010"><div class="h" style="color:#fca5a5">✘ Environment can't be built: config NOT applied, students keep the current environment</div><pre>${esc(r.error)}</pre>
+      ${SUGG? `<div class="h" style="margin-top:8px">🤖 Copilot (${esc(SUGG.source)})</div>${md(SUGG.note)}
+      <ol class="mut" style="margin:6px 0 0 18px;padding:0"><li>Click “Use suggested pins”</li><li>Review the lab.yaml</li><li>Save &amp; rebuild again</li></ol><div class="row" style="margin-top:8px"><button class="btn" onclick="useSugg()">Use suggested pins</button></div>`:''}</div>`;
+  } catch(e){ $('yamlMsg').textContent = e.message.slice(0,300); } }
+function buildErr(bd){ SUGG = bd.suggestion || SUGG;
+  return `<div class="ai" style="border-color:#6b2020;background:#2a1010"><div class="h" style="color:#fca5a5">✘ Build failed: config NOT applied, students keep the current environment</div>
+    <div class="mut" style="font-size:12px">Key lines from the Docker build log:</div><pre>${esc(bd.error)}</pre>
+    ${bd.suggestion? `<div class="h" style="margin-top:8px">🤖 Copilot suggested fix (${esc(bd.suggestion.source)})</div>${md(bd.suggestion.note)}
+    <ol class="mut" style="margin:6px 0 0 18px;padding:0"><li>Click “Use suggested pins”</li><li>Review the lab.yaml diff</li><li>Save &amp; rebuild again</li></ol>
+    <div class="row" style="margin-top:8px"><button class="btn" onclick="useSugg()">Use suggested pins</button></div>`:''}</div>`; }
+function useSugg(){ if(!SUGG) return; $('yaml').value = SUGG.lab_yaml; $('yamlMsg').innerHTML = 'Suggested pins loaded. Review, then Save &amp; rebuild.'; }
 async function adjustLab(){ $('adjBtn').disabled = true; $('adjMsg').textContent = 'Thinking…';
   try { const r = await api('/api/copilot/adjust', {method:'POST', body: JSON.stringify({yaml: $('yaml').value, instruction: $('adj').value})});
     $('yaml').value = r.lab_yaml; $('adjMsg').textContent = (r.note||'') + ' (via ' + r.source + ') Review, then Save & rebuild.'; }
