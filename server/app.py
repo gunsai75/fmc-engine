@@ -113,6 +113,20 @@ def startup():
     for f in sorted(LABS_DIR.glob("*/lab.yaml")):
         lab = save_lab(f.read_text(), f.parent)
         seed_roster(lab.id)
+    _log_ai_mode()
+
+
+def _log_ai_mode():
+    """Print which AI backend is active and why, so 'AI: offline rules' is never a mystery."""
+    import fmc
+    env_files = ", ".join(fmc.ENV_FILES_LOADED) or "none found"
+    if os.environ.get("FMC_OFFLINE") == "1":
+        why = "FMC_OFFLINE=1 is set"
+    elif not os.environ.get("GROQ_API_KEY"):
+        why = "GROQ_API_KEY is not set (checked shell env and .env)"
+    else:
+        why = "GROQ_API_KEY found"
+    print(f"[fmc] AI mode: {assistant.source_label()} ({why}); .env loaded: {env_files}", flush=True)
 
 
 # --------------------------------------------------------------------------- #

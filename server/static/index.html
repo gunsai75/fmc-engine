@@ -55,6 +55,8 @@ ul.chk{list-style:none;padding:0;margin:0}ul.chk li{display:flex;gap:12px;align-
 .step .n{width:28px;height:28px;border-radius:50%;background:var(--accbg);color:var(--acc);font-weight:800;display:flex;align-items:center;justify-content:center}
 .step b{font-size:15px}.step .d{color:var(--mut);font-size:13px;flex:1}
 .diff-add{color:#15803d;background:#ecfdf3}.diff-del{color:#b91c1c;background:#fef2f2}
+.saved{display:inline-flex;align-items:center;gap:4px;margin-left:8px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700;background:var(--okbg);border:1px solid var(--okline);color:var(--ok);transition:opacity .5s ease;opacity:1}
+.saved.out{opacity:0}
 </style>
 </head>
 <body>
@@ -95,7 +97,7 @@ ul.chk{list-style:none;padding:0;margin:0}ul.chk li{display:flex;gap:12px;align-
       <div class="grid" style="grid-template-columns:1fr 1fr">
         <div class="card"><h3>lab.yaml (single source of truth)</h3>
           <textarea id="yaml" rows="26" spellcheck="false"></textarea>
-          <div class="row" style="margin-top:10px"><button class="btn" onclick="saveYaml(true)">Save &amp; rebuild environment for the class</button><button class="btn ghost" onclick="saveYaml(false)">Save only</button></div>
+          <div class="row" style="margin-top:10px"><button class="btn" onclick="saveYaml(true,this)">Save &amp; rebuild environment for the class</button><button class="btn ghost" onclick="saveYaml(false,this)">Save only</button></div>
           <div id="yamlMsg" class="mut" style="margin-top:8px"></div><div id="buildMsg" class="mut"></div>
           <details style="margin-top:10px"><summary class="mut click">Generated Dockerfile</summary><pre id="dockerfile"></pre></details>
         </div>
@@ -131,7 +133,7 @@ ul.chk{list-style:none;padding:0;margin:0}ul.chk li{display:flex;gap:12px;align-
     </div>
     <details id="qed" class="card" style="margin:12px 0"><summary class="click" style="font-weight:700">Quick editor · solution.py</summary>
       <textarea id="code" rows="18" spellcheck="false" style="margin-top:10px"></textarea>
-      <div class="row" style="margin-top:8px"><button class="btn ghost" onclick="saveCode()">Save</button><span id="codeMsg" class="mut"></span></div></details>
+      <div class="row" style="margin-top:8px"><button class="btn ghost" onclick="saveCode(this)">Save</button><span id="codeMsg" class="mut"></span></div></details>
     <div id="subOut" style="margin-bottom:18px"></div>
     <div class="grid" style="grid-template-columns:2fr 1fr">
       <div class="card"><h3>Your checkpoints</h3><ul class="chk" id="sChk"></ul></div>
@@ -171,7 +173,13 @@ function sbxShow(i){ $('sbxInfo').innerHTML = `Sandbox running in <b>${esc(i.ima
 async function openSandbox(){ $('sbxBtn').disabled = true; $('sbxInfo').textContent = 'Starting your sandbox…';
   try { const i = await api(`/api/labs/${LAB}/my/sandbox`, {method:'POST'}); sbxShow(i); setTimeout(()=>window.open(i.url,'_blank'), 2500); }
   catch(e){ $('sbxInfo').textContent = 'Could not start sandbox: ' + e.message.slice(0,200); } $('sbxBtn').disabled = false; }
-async function saveCode(){ await api(`/api/labs/${LAB}/my/code`, {method:'PUT', body: JSON.stringify({code: $('code').value})}); $('codeMsg').textContent='Saved'; }
+// Shows a green "✔ Saved" badge right after the clicked button; it fades out after ~2s.
+function flashSaved(btn, text='✔ Saved'){ if(!btn) return; const old = btn.parentNode.querySelector('.saved'); if (old) old.remove();
+  const b = document.createElement('span'); b.className = 'saved'; b.textContent = text; btn.insertAdjacentElement('afterend', b);
+  setTimeout(()=>b.classList.add('out'), 2000); setTimeout(()=>b.remove(), 2600); }
+async function saveCode(btn){ $('codeMsg').textContent='';
+  try { await api(`/api/labs/${LAB}/my/code`, {method:'PUT', body: JSON.stringify({code: $('code').value})}); flashSaved(btn); }
+  catch(e){ $('codeMsg').textContent = 'Could not save: ' + e.message.slice(0,200); } }
 async function submitWork(){ $('subBtn').disabled = true; $('workMsg').textContent = '🤖 Checking your code against the professor\'s environment…';
   try { const r = await api(`/api/labs/${LAB}/my/submit`, {method:'POST'}); showSub(r); $('workMsg').textContent=''; MY = await api(`/api/labs/${LAB}/my`); $('code').value = MY.code; refresh(); }
   catch(e){ $('workMsg').textContent = e.message.slice(0,200); } $('subBtn').disabled = false; }
@@ -190,7 +198,7 @@ document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
 async function refresh(){ try { D = await api(`/api/labs/${LAB}/dashboard`); render(); } catch(e){ console.log(e); } }
 function render(){ if(!D) return; const L = D.lab;
   $('labTitle').textContent = L.title; $('labCourse').textContent = L.course;
-  $('envPill').textContent = 'env ' + D.env_hash; $('aiPill').textContent = D.ai==='groq' ? '🤖 AI: Groq' : '🤖 AI: offline rules';
+  $('envPill').textContent = 'env ' + D.env_hash; $('aiPill').textContent = D.ai==='groq' ? '🤖 AI: Groq' : '🤖 AI: offline rules'; $('aiPill').title = D.ai==='groq' ? 'AI answers come from Groq (GROQ_API_KEY found)' : 'Offline rule-based AI. Put GROQ_API_KEY in .env (repo root) and restart the server to use Groq.';
   $('csvLink').href = `/api/labs/${LAB}/gradebook.csv`;
   if (role==='prof') renderProf(); else renderStudent(); }
 
@@ -250,13 +258,13 @@ async function runGrading(){ try { await api(`/api/labs/${LAB}/grade-run`, {meth
 async function loadConfig(){ const r = await api(`/api/labs/${LAB}`); $('yaml').value = r.yaml; $('dockerfile').textContent = r.dockerfile;
   $('yamlMsg').textContent = `image ${r.image} ${r.image_built?'(built ✔)':'(not built: run fmc build)'}`; }
 let SUGG = null;
-async function saveYaml(rb){ $('yamlMsg').innerHTML = '';
+async function saveYaml(rb, btn){ $('yamlMsg').innerHTML = '';
   try {
     if (!rb) { const r = await api(`/api/labs/${LAB}`, {method:'PUT', body: JSON.stringify({yaml: $('yaml').value})});
-      $('yamlMsg').textContent = `Saved. env hash ${r.env_hash} → image ${r.image} (not built)`; return refresh(); }
+      $('yamlMsg').textContent = `env hash ${r.env_hash} → image ${r.image} (not built)`; flashSaved(btn); return refresh(); }
     $('yamlMsg').textContent = '🔎 Checking that every package has a prebuilt wheel for this Python…';
     const r = await api(`/api/labs/${LAB}/apply`, {method:'POST', body: JSON.stringify({yaml: $('yaml').value})});
-    if (r.ok) { $('yamlMsg').innerHTML = `<span class="pill ok">✔ pre-check passed</span> ${esc(r.check)}. Building ${esc(r.image)}…`; return refresh(); }
+    if (r.ok) { flashSaved(btn); $('yamlMsg').innerHTML = `<span class="pill ok">✔ pre-check passed</span> ${esc(r.check)}. Building ${esc(r.image)}…`; return refresh(); }
     SUGG = r.suggestion;
     $('yamlMsg').innerHTML = `<div class="ai err"><div class="h">✘ Environment can't be built: config NOT applied, students keep the current environment</div><pre>${esc(r.error)}</pre>
       ${SUGG? `<div class="h" style="margin-top:8px">🤖 Copilot (${esc(SUGG.source)})</div>${md(SUGG.note)}
