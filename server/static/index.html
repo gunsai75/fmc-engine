@@ -7,7 +7,7 @@
 <style>
 :root{--bg:#0b0f17;--panel:#121826;--panel2:#182033;--line:#253049;--text:#e6ebf5;--mut:#8b97b0;
 --ok:#22c55e;--okbg:#0f2e1c;--bad:#ef4444;--badbg:#3a1414;--warn:#f59e0b;--warnbg:#3a2a0c;--acc:#7c9cff;--acc2:#38bdf8}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+a{color:var(--text)}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 header{display:flex;align-items:center;gap:16px;padding:12px 24px;border-bottom:1px solid var(--line);background:#0d1320;position:sticky;top:0;z-index:5}
 .logo{font-weight:800;font-size:18px;letter-spacing:.3px}.logo span{color:var(--acc)}
 .sub{color:var(--mut);font-size:12px}
@@ -213,6 +213,8 @@ async function askHint(student, cp){ hints[student+'/'+cp] = 'Thinking…'; rend
   catch(e){ hints[student+'/'+cp] = 'Error: '+e.message; } renderStudent(); }
 
 refresh(); setInterval(refresh, 2000);
+if (location.hash) { const b = document.querySelector(`.tabs button[data-t="${location.hash.slice(1)}"]`); if (b) b.click(); }
+if (new URLSearchParams(location.search).get('role')==='student') setRole('stud');
 </script>
 </body>
 </html>

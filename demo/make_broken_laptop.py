@@ -1,4 +1,4 @@
-"""Create demo-ws/kabir: a 'broken student laptop' for the fmc doctor demo.
+"""Create demo-ws/riya: a 'broken student laptop' for the fmc doctor demo.
 
 - wrong numpy (2.x) + pandas, scikit-learn missing   (dependency drift)
 - dataset re-saved by a spreadsheet tool: 2 rows lost + a value edited  (dataset drift)
@@ -11,11 +11,12 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-WS = ROOT / "demo-ws" / "kabir"
+WS = ROOT / "demo-ws" / "riya"
 if WS.exists():
     shutil.rmtree(WS)
 shutil.copytree(ROOT / "examples" / "iris-lab", WS, ignore=shutil.ignore_patterns(".fmc", "__pycache__", "Dockerfile"))
-shutil.copy(ROOT / "demo" / "submissions" / "kabir" / "solution.py", WS / "solution.py")
+code = (ROOT / "demo" / "submissions" / "kabir" / "solution.py").read_text()
+(WS / "solution.py").write_text(code.replace("Kabir", "Riya"))
 
 csv = WS / "data" / "iris.csv"
 lines = csv.read_text().splitlines()
@@ -33,4 +34,4 @@ else:
     subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
     py = venv / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
     subprocess.run([str(py), "-m", "pip", "install", "-q", "numpy==2.1.3", "pandas==2.2.3"], check=True)
-print(f"Broken laptop ready at {WS}\n  cd {WS}\n  fmc join --student kabir\n  fmc doctor --python {py.relative_to(WS)}")
+print(f"Broken laptop ready at {WS}\n  cd {WS}\n  fmc join --student riya\n  fmc doctor --python {py.relative_to(WS)}")

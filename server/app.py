@@ -39,13 +39,25 @@ app = FastAPI(title="FMC Engine API", version="0.1.0")
 # storage                                                                     #
 # --------------------------------------------------------------------------- #
 def db() -> sqlite3.Connection:
+    fresh = not DB_PATH.exists()
+    DATA.mkdir(parents=True, exist_ok=True)
     c = sqlite3.connect(DB_PATH, check_same_thread=False)
     c.row_factory = sqlite3.Row
+    if fresh:  # demo reset while the server is running
+        _schema(c)
+        for f in sorted(LABS_DIR.glob("*/lab.yaml")):
+            c.execute("INSERT OR REPLACE INTO labs(id, yaml, root, updated) VALUES(?,?,?,?)",
+                      (parse_lab_text(f.read_text()).id, f.read_text(), str(f.parent), time.time()))
+        c.commit()
     return c
 
 
 def init_db():
     with db() as c:
+        _schema(c)
+
+
+def _schema(c):
         c.executescript("""
         CREATE TABLE IF NOT EXISTS labs(id TEXT PRIMARY KEY, yaml TEXT, root TEXT, updated REAL);
         CREATE TABLE IF NOT EXISTS students(lab_id TEXT, student TEXT, joined REAL, PRIMARY KEY(lab_id, student));

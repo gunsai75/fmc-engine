@@ -17,7 +17,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 LAB = ROOT / "examples" / "iris-lab"
 SUBS = ROOT / "demo" / "submissions"
 FUNCS = ["load_data", "clean", "species_summary", "train_and_evaluate"]
-STAGES = {"aarav": 4, "diya": 4, "meera": 4, "rohan": 3}  # kabir is the live broken-laptop demo
+STAGES = {"aarav": 4, "diya": 4, "meera": 4, "rohan": 3}
+# kabir never uses fmc: his code "works on my laptop" (C:\\ path) and he submits directly.
+# riya is the live broken-laptop demo (demo/make_broken_laptop.py).
 FMC = [sys.executable, "-m", "fmc.cli"]
 
 
@@ -60,6 +62,13 @@ def main():
     for s in STAGES:
         run(wss[s], "submit", student=s)
         print(f"{s}: submitted")
+    ws = ROOT / "demo-ws" / "kabir"
+    if ws.exists():
+        shutil.rmtree(ws)
+    shutil.copytree(LAB, ws, ignore=shutil.ignore_patterns(".fmc", "__pycache__"))
+    shutil.copy(SUBS / "kabir" / "solution.py", ws / "solution.py")
+    run(ws, "submit", student="kabir")
+    print("kabir: submitted (never ran fmc check)")
 
 
 if __name__ == "__main__":
