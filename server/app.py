@@ -607,7 +607,7 @@ def open_sandbox(lab_id: str, request: Request):
     subprocess.run(["docker", "rm", "-f", name], capture_output=True)
     r = subprocess.run(["docker", "run", "-d", "--rm", "--name", name, "-p", f"{port}:8888",
                         "--memory", "1g", "--cpus", "1", "-e", "HOME=/tmp",
-                        "-v", f"{ws.resolve()}:/workspace", lab.image_tag()], capture_output=True, text=True)
+                        "-v", f"{ws.resolve()}:/workspace", lab.image_tag()], capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode != 0:
         raise HTTPException(500, r.stderr[-400:])
     info = {"url": f"http://localhost:{port}/lab/tree/{lab.entrypoint}?token=fmc", "container": name, "image": lab.image_tag()}

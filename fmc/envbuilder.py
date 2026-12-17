@@ -12,6 +12,7 @@ import re
 import pathlib
 import shutil
 import subprocess
+import sys
 import tempfile
 
 from .labspec import Lab
@@ -48,6 +49,11 @@ def requirements_in(lab: Lab) -> str:
     return "\n".join(pkgs) + "\n"
 
 
+def _uv() -> str | None:
+    """uv on PATH, or the one installed next to this Python (venv not activated)."""
+    return shutil.which("uv") or shutil.which("uv", path=os.path.dirname(sys.executable))
+
+
 def lock(lab: Lab, root: pathlib.Path) -> tuple[pathlib.Path, str]:
     """Resolve the full dependency tree with uv and write requirements.lock.
 
@@ -55,7 +61,7 @@ def lock(lab: Lab, root: pathlib.Path) -> tuple[pathlib.Path, str]:
     """
     out = root / LOCK_FILE
     req_in = requirements_in(lab)
-    uv = shutil.which("uv")
+    uv = _uv()
     if uv:
         with tempfile.TemporaryDirectory() as td:
             src = pathlib.Path(td) / "requirements.in"
@@ -63,7 +69,7 @@ def lock(lab: Lab, root: pathlib.Path) -> tuple[pathlib.Path, str]:
             cmd = [uv, "pip", "compile", str(src), "--python-version", lab.environment.python,
                    "--universal", "--generate-hashes", "--no-annotate", "--quiet", "-o", str(out),
                    "--custom-compile-command", "fmc build"]
-            r = subprocess.run(cmd, capture_output=True, text=True)
+            r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
             if r.returncode == 0:
                 return out, "uv (transitive pins + sha256 hashes)"
     if out.exists() and "--hash=" in out.read_text():
@@ -108,7 +114,7 @@ def validate(lab: Lab) -> tuple[bool, str]:
     Catches e.g. numpy==1.26.4 on Python 3.13 (no wheel -> source build -> fails in a slim image)
     BEFORE touching the working image or config.
     """
-    uv = shutil.which("uv")
+    uv = _uv()
     if not uv:
         return True, "skipped (uv not installed)"
     with tempfile.TemporaryDirectory() as td:
@@ -116,7 +122,7 @@ def validate(lab: Lab) -> tuple[bool, str]:
         src.write_text(requirements_in(lab))
         r = subprocess.run([uv, "pip", "compile", str(src), "--python-version", lab.environment.python,
                             "--python-platform", "x86_64-manylinux_2_28", "--only-binary", ":all:",
-                            "--quiet", "-o", str(pathlib.Path(td) / "out.txt")], capture_output=True, text=True)
+                            "--quiet", "-o", str(pathlib.Path(td) / "out.txt")], capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode == 0:
         return True, f"all packages have prebuilt wheels for Python {lab.environment.python}"
     msg = (r.stderr or r.stdout).strip()
@@ -180,7 +186,7 @@ def build(lab: Lab, root: pathlib.Path, force: bool = False, log=print) -> str:
         if os.environ.get("FMC_PIP_CERT"):
             shutil.copy(os.environ["FMC_PIP_CERT"], ctxp / "extra-ca.crt")
         r = subprocess.run(["docker", "build", "--progress=plain", "-t", tag, "-t", f"fmc/{lab.id}:latest", str(ctxp)],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
         if r.returncode != 0:
             raise BuildError(key_error_lines(r.stdout + r.stderr), r.stdout + r.stderr)
     return tag
