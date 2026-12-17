@@ -26,8 +26,8 @@ from fmc.labspec import Lab, parse_lab_text
 from fmc.llm import assistant
 
 BASE = pathlib.Path(__file__).resolve().parent
-DATA = pathlib.Path(os.environ.get("FMC_DATA_DIR", BASE.parent / ".fmc-server"))
-LABS_DIR = pathlib.Path(os.environ.get("FMC_LABS_DIR", BASE.parent / "examples"))
+DATA = pathlib.Path(os.environ.get("FMC_DATA_DIR") or BASE.parent / ".fmc-server")
+LABS_DIR = pathlib.Path(os.environ.get("FMC_LABS_DIR") or BASE.parent / "examples")
 DATA.mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA / "fmc.db"
 _lock = threading.Lock()

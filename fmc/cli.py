@@ -42,8 +42,8 @@ ICON = {"ok": "[green]✔[/]", "warn": "[yellow]▲[/]", "fail": "[red]✘[/]"}
 def _cfg(root: pathlib.Path) -> dict:
     p = root / ".fmc" / "config.json"
     cfg = json.loads(p.read_text()) if p.exists() else {}
-    cfg["server"] = os.environ.get("FMC_SERVER", cfg.get("server", "http://localhost:8000")).rstrip("/")
-    cfg["student"] = os.environ.get("FMC_STUDENT", cfg.get("student") or platform.node())
+    cfg["server"] = (os.environ.get("FMC_SERVER") or cfg.get("server") or "http://localhost:8000").rstrip("/")
+    cfg["student"] = os.environ.get("FMC_STUDENT") or cfg.get("student") or platform.node()
     return cfg
 
 

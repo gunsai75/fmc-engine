@@ -125,7 +125,7 @@ def validate(lab: Lab) -> tuple[bool, str]:
 
 
 def dockerfile(lab: Lab, root: pathlib.Path | None = None) -> str:
-    base = os.environ.get("FMC_BASE_IMAGE", f"python:{lab.environment.python}-slim")
+    base = os.environ.get("FMC_BASE_IMAGE") or f"python:{lab.environment.python}-slim"
     lock_path = (root / LOCK_FILE) if root else None
     # --require-hashes only when the lockfile actually carries hashes (fallback locks don't)
     hashed = bool(lock_path and lock_path.exists() and "--hash=" in lock_path.read_text())

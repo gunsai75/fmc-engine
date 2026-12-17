@@ -10,3 +10,4 @@ demo-ws/
 .fmc-server/
 gradebook.csv
 examples/*/requirements.lock.bak
+.env

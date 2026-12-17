@@ -75,7 +75,7 @@ class GroqLLMClient:
                 "Set the GROQ_API_KEY environment variable."
             )
 
-        self._model = model or os.environ.get("GROQ_MODEL", DEFAULT_MODEL)
+        self._model = model or os.environ.get("GROQ_MODEL") or DEFAULT_MODEL
         self._max_tokens = int(os.environ.get("GROQ_MAX_OUTPUT_TOKENS", str(max_tokens)))
         self._temperature = float(os.environ.get("GROQ_TEMPERATURE", str(temperature)))
         self._max_retries = int(os.environ.get("GROQ_MAX_RETRIES", str(max_retries)))

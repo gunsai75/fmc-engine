@@ -78,6 +78,8 @@ cd demo-ws\riya; fmc join --student riya; fmc doctor --python .venv-laptop\Scrip
 
 Docker Desktop must be running (WSL2 backend). If PowerShell blocks scripts: `Set-ExecutionPolicy -Scope Process Bypass`.
 
+Settings: copy `.env.example` to `.env` (`copy .env.example .env` on Windows) and fill in `GROQ_API_KEY`. The server and CLI load it automatically, and `.env` is git-ignored.
+
 Environment variables: `GROQ_API_KEY` / `GROQ_MODEL` (AI), `FMC_SERVER` (default `http://localhost:8000`), `FMC_STUDENT`, `FMC_BASE_IMAGE` (override the `python:<ver>-slim` base, e.g. `mirror.gcr.io/library/python:3.11-slim` if Docker Hub rate-limits you), `FMC_PIP_CERT` (campus proxy CA for builds), `FMC_OFFLINE=1` (force offline AI).
 
 ## Demo (≈3 min)
