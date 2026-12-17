@@ -87,10 +87,13 @@ def build(lab_dir: str = typer.Option(".", "--lab"), force: bool = typer.Option(
     """Instructor: lab.yaml -> requirements.lock (uv) -> Dockerfile -> image."""
     lab, root = load_lab(lab_dir)
     con.rule(f"[bold]FMC build[/] {lab.id}")
-    if not envbuilder.docker_available():
-        envbuilder.lock(lab, root)
+    problem = envbuilder.docker_problem()
+    if problem:
+        if force or not (root / envbuilder.LOCK_FILE).exists():
+            _, method = envbuilder.lock(lab, root)
+            con.print(f"  lockfile: {method}")
         (root / "Dockerfile").write_text(envbuilder.dockerfile(lab, root))
-        con.print("[yellow]Docker is not running: wrote requirements.lock + Dockerfile only.[/]")
+        con.print(f"[yellow]{problem}: wrote Dockerfile only, image not built.[/]")
         raise typer.Exit(1)
     tag = envbuilder.build(lab, root, force=force, log=lambda m: con.print(f"  {m}"))
     con.print(Panel(f"Image [bold]{tag}[/]\nenv hash [bold]{lab.env_hash()}[/] (same hash = identical environment)",

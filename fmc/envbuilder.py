@@ -24,6 +24,14 @@ def docker_available() -> bool:
     return _docker_available()  # Phoenix helper
 
 
+def docker_problem() -> str:
+    if not shutil.which("docker"):
+        return "docker command not found on PATH (install Docker Desktop or add it to PATH)"
+    if not _docker_available():
+        return "Docker daemon not running (start Docker Desktop)"
+    return ""
+
+
 def image_exists(tag: str) -> bool:
     return subprocess.run(["docker", "image", "inspect", tag], capture_output=True).returncode == 0
 
@@ -57,6 +65,9 @@ def lock(lab: Lab, root: pathlib.Path) -> tuple[pathlib.Path, str]:
             r = subprocess.run(cmd, capture_output=True, text=True)
             if r.returncode == 0:
                 return out, "uv (transitive pins + sha256 hashes)"
+    if out.exists() and "--hash=" in out.read_text():
+        # never downgrade a reproducible (hashed) lock to an unhashed one
+        return out, "kept existing hashed lockfile (uv unavailable or failed)"
     out.write_text("# fallback lock (uv not installed): top-level pins only\n" + req_in)
     return out, "fallback (top-level pins)"
 
