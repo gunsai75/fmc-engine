@@ -79,9 +79,13 @@ def dockerfile(lab: Lab) -> str:
         lines.append("RUN apt-get update && apt-get install -y --no-install-recommends "
                      + " ".join(lab.environment.system_packages)
                      + " && rm -rf /var/lib/apt/lists/*")
+    pip_env = ""
+    if os.environ.get("FMC_PIP_CERT"):  # campus/corporate TLS proxy CA (build-time only)
+        lines.append("COPY extra-ca.crt /opt/fmc/extra-ca.crt")
+        pip_env = "PIP_CERT=/opt/fmc/extra-ca.crt "
     lines += [
         f"COPY {LOCK_FILE} /opt/fmc/{LOCK_FILE}",
-        f"RUN pip install {'--require-hashes ' if hashed else ''}-r /opt/fmc/{LOCK_FILE}",
+        f"RUN {pip_env}pip install {'--require-hashes ' if hashed else ''}-r /opt/fmc/{LOCK_FILE}",
         "COPY lab.yaml /opt/fmc/lab.yaml",
         "RUN useradd -m -u 1000 student",
         "USER student",
@@ -112,6 +116,8 @@ def build(lab: Lab, root: pathlib.Path, force: bool = False, log=print) -> str:
         shutil.copy(lock_path, ctxp / LOCK_FILE)
         shutil.copy(root / "lab.yaml", ctxp / "lab.yaml")
         (ctxp / "Dockerfile").write_text(dockerfile(lab))
+        if os.environ.get("FMC_PIP_CERT"):
+            shutil.copy(os.environ["FMC_PIP_CERT"], ctxp / "extra-ca.crt")
         r = subprocess.run(["docker", "build", "-t", tag, "-t", f"fmc/{lab.id}:latest", str(ctxp)])
         if r.returncode != 0:
             raise RuntimeError("docker build failed")

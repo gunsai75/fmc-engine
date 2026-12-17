@@ -1,0 +1,370 @@
+"""FMC Engine API (FastAPI, adapted from Phoenix's phoenix-api app layout).
+
+Stores labs, students, checkpoint progress, doctor reports, submissions and
+grades in SQLite; runs batch grading jobs in a background worker thread.
+Run:  uvicorn server.app:app --port 8000   (FMC_LABS_DIR=examples)
+"""
+from __future__ import annotations
+
+import csv
+import io
+import json
+import os
+import pathlib
+import sqlite3
+import threading
+import time
+from typing import Optional
+
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, Response
+from pydantic import BaseModel
+
+from fmc import envbuilder
+from fmc.grader import grade_one
+from fmc.labspec import Lab, parse_lab_text
+from fmc.llm import assistant
+
+BASE = pathlib.Path(__file__).resolve().parent
+DATA = pathlib.Path(os.environ.get("FMC_DATA_DIR", BASE.parent / ".fmc-server"))
+LABS_DIR = pathlib.Path(os.environ.get("FMC_LABS_DIR", BASE.parent / "examples"))
+DATA.mkdir(parents=True, exist_ok=True)
+DB_PATH = DATA / "fmc.db"
+_lock = threading.Lock()
+
+app = FastAPI(title="FMC Engine API", version="0.1.0")
+
+
+# --------------------------------------------------------------------------- #
+# storage                                                                     #
+# --------------------------------------------------------------------------- #
+def db() -> sqlite3.Connection:
+    c = sqlite3.connect(DB_PATH, check_same_thread=False)
+    c.row_factory = sqlite3.Row
+    return c
+
+
+def init_db():
+    with db() as c:
+        c.executescript("""
+        CREATE TABLE IF NOT EXISTS labs(id TEXT PRIMARY KEY, yaml TEXT, root TEXT, updated REAL);
+        CREATE TABLE IF NOT EXISTS students(lab_id TEXT, student TEXT, joined REAL, PRIMARY KEY(lab_id, student));
+        CREATE TABLE IF NOT EXISTS progress(lab_id TEXT, student TEXT, data TEXT, updated REAL, PRIMARY KEY(lab_id, student));
+        CREATE TABLE IF NOT EXISTS doctor(lab_id TEXT, student TEXT, data TEXT, updated REAL, PRIMARY KEY(lab_id, student));
+        CREATE TABLE IF NOT EXISTS grades(lab_id TEXT, student TEXT, data TEXT, updated REAL, PRIMARY KEY(lab_id, student));
+        CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, lab_id TEXT, ts REAL, student TEXT, kind TEXT, text TEXT);
+        """)
+
+
+def event(lab_id: str, student: str, kind: str, text: str):
+    with _lock, db() as c:
+        c.execute("INSERT INTO events(lab_id, ts, student, kind, text) VALUES(?,?,?,?,?)",
+                  (lab_id, time.time(), student, kind, text))
+
+
+def upsert(table: str, lab_id: str, student: str, data: dict):
+    with _lock, db() as c:
+        c.execute(f"INSERT OR REPLACE INTO {table}(lab_id, student, data, updated) VALUES(?,?,?,?)",
+                  (lab_id, student, json.dumps(data), time.time()))
+        c.execute("INSERT OR IGNORE INTO students(lab_id, student, joined) VALUES(?,?,?)", (lab_id, student, time.time()))
+
+
+def get_lab(lab_id: str) -> tuple[Lab, Optional[pathlib.Path], str]:
+    with db() as c:
+        row = c.execute("SELECT * FROM labs WHERE id=?", (lab_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, f"lab {lab_id} not found")
+    return parse_lab_text(row["yaml"]), (pathlib.Path(row["root"]) if row["root"] else None), row["yaml"]
+
+
+def save_lab(text: str, root: Optional[pathlib.Path] = None) -> Lab:
+    try:
+        lab = parse_lab_text(text)
+    except Exception as e:
+        raise HTTPException(422, f"invalid lab.yaml: {e}")
+    with _lock, db() as c:
+        prev = c.execute("SELECT root FROM labs WHERE id=?", (lab.id,)).fetchone()
+        r = str(root) if root else (prev["root"] if prev else "")
+        c.execute("INSERT OR REPLACE INTO labs(id, yaml, root, updated) VALUES(?,?,?,?)", (lab.id, text, r, time.time()))
+    if r:
+        (pathlib.Path(r) / "lab.yaml").write_text(text)
+    return lab
+
+
+@app.on_event("startup")
+def startup():
+    init_db()
+    for f in sorted(LABS_DIR.glob("*/lab.yaml")):
+        save_lab(f.read_text(), f.parent)
+
+
+# --------------------------------------------------------------------------- #
+# labs                                                                        #
+# --------------------------------------------------------------------------- #
+class LabIn(BaseModel):
+    yaml: str
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True, "docker": envbuilder.docker_available(), "ai": assistant.source_label()}
+
+
+@app.get("/api/labs")
+def list_labs():
+    with db() as c:
+        rows = c.execute("SELECT id, yaml FROM labs").fetchall()
+    return [{"id": r["id"], "title": parse_lab_text(r["yaml"]).title} for r in rows]
+
+
+@app.post("/api/labs")
+def create_lab(body: LabIn):
+    lab = save_lab(body.yaml)
+    event(lab.id, "instructor", "config", f"Lab config published ({lab.env_hash()})")
+    return {"id": lab.id, "env_hash": lab.env_hash()}
+
+
+@app.put("/api/labs/{lab_id}")
+def update_lab(lab_id: str, body: LabIn):
+    lab = save_lab(body.yaml)
+    if lab.id != lab_id:
+        raise HTTPException(400, "lab id in yaml does not match")
+    event(lab.id, "instructor", "config", f"Lab config updated: env hash now {lab.env_hash()}")
+    return {"id": lab.id, "env_hash": lab.env_hash(), "image": lab.image_tag()}
+
+
+@app.get("/api/labs/{lab_id}")
+def lab_detail(lab_id: str):
+    lab, root, text = get_lab(lab_id)
+    img = lab.image_tag()
+    return {"lab": lab.model_dump(), "yaml": text, "env_hash": lab.env_hash(), "image": img,
+            "image_built": envbuilder.docker_available() and envbuilder.image_exists(img),
+            "dockerfile": envbuilder.dockerfile(lab)}
+
+
+@app.get("/api/labs/{lab_id}/datasets/{name}")
+def dataset(lab_id: str, name: str):
+    lab, root, _ = get_lab(lab_id)
+    d = next((d for d in lab.datasets if d.name == name), None)
+    if not d or not root or not (root / d.path).exists():
+        raise HTTPException(404, "dataset not available")
+    return FileResponse(root / d.path, filename=pathlib.Path(d.path).name)
+
+
+# --------------------------------------------------------------------------- #
+# student activity                                                            #
+# --------------------------------------------------------------------------- #
+class StudentIn(BaseModel):
+    student: str
+
+
+class ProgressIn(BaseModel):
+    student: str
+    checkpoints: list[dict]
+    env_hash: str = ""
+    mode: str = ""
+
+
+class DoctorIn(BaseModel):
+    student: str
+    report: dict
+
+
+@app.post("/api/labs/{lab_id}/students")
+def join(lab_id: str, body: StudentIn):
+    with _lock, db() as c:
+        c.execute("INSERT OR IGNORE INTO students(lab_id, student, joined) VALUES(?,?,?)", (lab_id, body.student, time.time()))
+    event(lab_id, body.student, "join", "joined the lab")
+    return {"ok": True}
+
+
+@app.post("/api/labs/{lab_id}/progress")
+def progress(lab_id: str, body: ProgressIn):
+    with db() as c:
+        prev = c.execute("SELECT data FROM progress WHERE lab_id=? AND student=?", (lab_id, body.student)).fetchone()
+    before = {cp["id"] for cp in json.loads(prev["data"])["checkpoints"] if cp["passed"]} if prev else set()
+    upsert("progress", lab_id, body.student, body.model_dump())
+    newly = [cp["title"] for cp in body.checkpoints if cp["passed"] and cp["id"] not in before]
+    done = sum(cp["passed"] for cp in body.checkpoints)
+    for t in newly:
+        event(lab_id, body.student, "checkpoint", f"completed “{t}”")
+    if not newly:
+        event(lab_id, body.student, "check", f"ran fmc check ({done}/{len(body.checkpoints)})")
+    return {"ok": True, "done": done}
+
+
+@app.post("/api/labs/{lab_id}/doctor")
+def doctor(lab_id: str, body: DoctorIn):
+    upsert("doctor", lab_id, body.student, body.report)
+    n = len(body.report.get("issues", []))
+    event(lab_id, body.student, "doctor", "environment ALL GREEN" if body.report.get("ok") else f"fmc doctor found {n} problem(s)")
+    return {"ok": True}
+
+
+@app.post("/api/labs/{lab_id}/submissions/{student}")
+async def submission(lab_id: str, student: str, file: UploadFile = File(...)):
+    d = DATA / "submissions" / lab_id / student
+    d.mkdir(parents=True, exist_ok=True)
+    (d / pathlib.Path(file.filename or "solution.py").name).write_bytes(await file.read())
+    with _lock, db() as c:
+        c.execute("INSERT OR IGNORE INTO students(lab_id, student, joined) VALUES(?,?,?)", (lab_id, student, time.time()))
+    event(lab_id, student, "submit", "submitted for grading")
+    return {"ok": True}
+
+
+@app.get("/api/labs/{lab_id}/dashboard")
+def dashboard(lab_id: str):
+    lab, _, _ = get_lab(lab_id)
+    with db() as c:
+        studs = [r["student"] for r in c.execute("SELECT student FROM students WHERE lab_id=? ORDER BY student", (lab_id,))]
+        prog = {r["student"]: (json.loads(r["data"]), r["updated"]) for r in c.execute("SELECT * FROM progress WHERE lab_id=?", (lab_id,))}
+        doc = {r["student"]: (json.loads(r["data"]), r["updated"]) for r in c.execute("SELECT * FROM doctor WHERE lab_id=?", (lab_id,))}
+        grades = {r["student"]: json.loads(r["data"]) for r in c.execute("SELECT * FROM grades WHERE lab_id=?", (lab_id,))}
+        evs = [dict(r) for r in c.execute("SELECT * FROM events WHERE lab_id=? ORDER BY id DESC LIMIT 40", (lab_id,))]
+    subs_dir = DATA / "submissions" / lab_id
+    rows = []
+    for s in studs:
+        p, pt = prog.get(s, ({"checkpoints": []}, None))
+        dr, dt = doc.get(s, (None, None))
+        cps = {cp["id"]: cp for cp in p["checkpoints"]}
+        rows.append({
+            "student": s,
+            "checkpoints": {c.id: {"passed": bool(cps.get(c.id, {}).get("passed")), "error": cps.get(c.id, {}).get("error", "")}
+                            for c in lab.checkpoints},
+            "done": sum(bool(cps.get(c.id, {}).get("passed")) for c in lab.checkpoints),
+            "env_hash": p.get("env_hash", ""), "mode": p.get("mode", ""),
+            "doctor": None if dr is None else {"ok": dr.get("ok"), "issues": dr.get("issues", []),
+                                               "platform": dr.get("platform"), "explanation": dr.get("explanation")},
+            "last_seen": max([t for t in (pt, dt) if t] or [0]),
+            "submitted": (subs_dir / s).exists(),
+            "grade": grades.get(s),
+        })
+    return {"lab": lab.model_dump(), "env_hash": lab.env_hash(), "students": rows, "events": evs,
+            "grading": _job.get(lab_id, {"state": "idle"}), "ai": assistant.source_label()}
+
+
+# --------------------------------------------------------------------------- #
+# grading (background worker, pattern from Phoenix agent/worker/poller.py)    #
+# --------------------------------------------------------------------------- #
+_job: dict[str, dict] = {}
+
+
+class GradeIn(BaseModel):
+    student: str
+    score: float
+    total: float
+    tests: list[dict]
+    issues: list[dict] = []
+    feedback: str = ""
+    mode: str = ""
+    image: str = ""
+    env_hash: str = ""
+    seconds: float = 0
+
+
+@app.post("/api/labs/{lab_id}/grades")
+def post_grade(lab_id: str, body: GradeIn):
+    upsert("grades", lab_id, body.student, body.model_dump())
+    event(lab_id, body.student, "grade", f"graded {body.score:g}/{body.total:g} in {body.image}")
+    return {"ok": True}
+
+
+@app.post("/api/labs/{lab_id}/grade-run")
+def grade_run(lab_id: str):
+    lab, root, _ = get_lab(lab_id)
+    if _job.get(lab_id, {}).get("state") == "running":
+        return _job[lab_id]
+    subs = DATA / "submissions" / lab_id
+    students = sorted(p for p in subs.iterdir() if p.is_dir()) if subs.exists() else []
+    if not students:
+        raise HTTPException(400, "no submissions yet")
+    if not root:
+        raise HTTPException(400, "lab folder not available on the server")
+    image = lab.image_tag() if envbuilder.docker_available() and envbuilder.image_exists(lab.image_tag()) else None
+    _job[lab_id] = {"state": "running", "done": 0, "total": len(students), "image": image or "local-python", "started": time.time()}
+    event(lab_id, "instructor", "grade", f"batch grading {len(students)} submissions in {image or 'local python'}")
+
+    def work():
+        try:
+            for sdir in students:
+                _job[lab_id]["current"] = sdir.name
+                r = grade_one(lab, root, sdir, image)
+                post_grade(lab_id, GradeIn(**r))
+                _job[lab_id]["done"] += 1
+            _job[lab_id]["state"] = "done"
+        except Exception as e:  # surface failures on the dashboard
+            _job[lab_id].update(state="error", error=str(e))
+        _job[lab_id]["finished"] = time.time()
+
+    threading.Thread(target=work, daemon=True).start()
+    return _job[lab_id]
+
+
+@app.get("/api/labs/{lab_id}/gradebook.csv")
+def gradebook_csv(lab_id: str):
+    with db() as c:
+        rows = [json.loads(r["data"]) for r in c.execute("SELECT data FROM grades WHERE lab_id=? ORDER BY student", (lab_id,))]
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["student", "score", "total", "issues", "feedback", "image", "env_hash"])
+    for r in rows:
+        w.writerow([r["student"], r["score"], r["total"], len(r["issues"]), r["feedback"], r["image"], r["env_hash"]])
+    return Response(buf.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": f"attachment; filename={lab_id}-gradebook.csv"})
+
+
+# --------------------------------------------------------------------------- #
+# AI assistant                                                                #
+# --------------------------------------------------------------------------- #
+class HintIn(BaseModel):
+    lab_id: str
+    checkpoint: str
+    student: str = ""
+    error: str = ""
+    code: str = ""
+
+
+class DoctorExplainIn(BaseModel):
+    lab_id: str
+    issues: list[dict]
+
+
+class DraftIn(BaseModel):
+    description: str
+
+
+@app.post("/api/assist/hint")
+def hint(body: HintIn):
+    lab, _, _ = get_lab(body.lab_id)
+    cp = next((c for c in lab.checkpoints if c.id == body.checkpoint), None)
+    if not cp:
+        raise HTTPException(404, "checkpoint not found")
+    error = body.error
+    if not error and body.student:
+        with db() as c:
+            row = c.execute("SELECT data FROM progress WHERE lab_id=? AND student=?", (body.lab_id, body.student)).fetchone()
+        if row:
+            error = next((x.get("error", "") for x in json.loads(row["data"])["checkpoints"] if x["id"] == cp.id), "")
+    text = assistant.checkpoint_hint(lab.title, cp.model_dump(), error, body.code)
+    if body.student:
+        event(body.lab_id, body.student, "hint", f"asked FMC Guide for help on “{cp.title}”")
+    return {"text": text, "source": assistant.source_label()}
+
+
+@app.post("/api/assist/doctor")
+def explain_doctor(body: DoctorExplainIn):
+    lab, _, _ = get_lab(body.lab_id)
+    return {"text": assistant.explain_doctor(lab.title, body.issues), "source": assistant.source_label()}
+
+
+@app.post("/api/copilot/draft")
+def draft(body: DraftIn):
+    return assistant.draft_lab(body.description)
+
+
+# --------------------------------------------------------------------------- #
+# dashboard                                                                   #
+# --------------------------------------------------------------------------- #
+@app.get("/", response_class=HTMLResponse)
+def index():
+    return (BASE / "static" / "index.html").read_text(encoding="utf-8")
