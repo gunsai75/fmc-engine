@@ -88,8 +88,11 @@ def build(lab_dir: str = typer.Option(".", "--lab"), force: bool = typer.Option(
     lab, root = load_lab(lab_dir)
     con.rule(f"[bold]FMC build[/] {lab.id}")
     if not envbuilder.docker_available():
-        envbuilder.lock(lab, root)
-        (root / "Dockerfile").write_text(envbuilder.dockerfile(lab))
+        lock_path = root / envbuilder.LOCK_FILE
+        if not lock_path.exists() or force:  # never clobber a hashed lock with the fallback
+            envbuilder.lock(lab, root)
+        hashed = "--hash=" in lock_path.read_text()
+        (root / "Dockerfile").write_text(envbuilder.dockerfile(lab, hashed))
         con.print("[yellow]Docker is not running: wrote requirements.lock + Dockerfile only.[/]")
         raise typer.Exit(1)
     tag = envbuilder.build(lab, root, force=force, log=lambda m: con.print(f"  {m}"))

@@ -3,9 +3,8 @@ FROM python:3.11-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 FMC_LAB_ID=iris-lab FMC_ENV_HASH=a7f2761b0def \
     FMC_IN_CONTAINER=1 TZ=UTC LANG=C.UTF-8 PYTHONHASHSEED=0
-COPY extra-ca.crt /opt/fmc/extra-ca.crt
 COPY requirements.lock /opt/fmc/requirements.lock
-RUN PIP_CERT=/opt/fmc/extra-ca.crt pip install --require-hashes -r /opt/fmc/requirements.lock
+RUN pip install --require-hashes -r /opt/fmc/requirements.lock
 COPY lab.yaml /opt/fmc/lab.yaml
 RUN useradd -m -u 1000 student
 USER student
