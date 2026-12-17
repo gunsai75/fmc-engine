@@ -17,6 +17,21 @@ One `lab.yaml` defines the experiment. FMC Engine turns it into a pinned, hashed
 
 **Plus:** live checkpoint tracking (`fmc check` → professor dashboard), an AI student guide (hints without answers), and an AI instructor copilot (drafts lab.yaml + a student guide from a description).
 
+## Web portals (login)
+
+Open http://localhost:8000 and sign in (demo accounts, password = user name; real auth is on the roadmap):
+
+| Account | Portal |
+|---|---|
+| `prof` | **Professor portal** for class *CS305 · Section A* (50 students): live checkpoint matrix, gradebook, and **Lab config & Copilot**. Edit the assignment's environment (Python, pinned packages, datasets), or ask the Copilot ("upgrade to numpy 2.1.3 and add matplotlib"), then **Save & rebuild environment for the class**. |
+| `riya`, `kabir`, `aarav`, … | **Student portal**: the assignment plus the exact environment set by the professor. **Open sandbox** starts JupyterLab inside the lab image with the student's workspace. **Check & submit** runs the **AI compatibility agent**. |
+
+**AI compatibility agent** (`fmc/compat.py`): on submit, the student's code runs against the professor's configuration (same image, official dataset, checkpoint tests), and the agent scans it for machine-specific paths. If something fails for *environment* reasons (laptop-only paths, APIs missing in the pinned versions, imports), the LLM (or a deterministic rule fallback) proposes a fix limited to compatibility. The fix is guarded against large rewrites. The agent shows a diff, re-runs it in the container, and submits it marked **"🤖 AI-fixed env"** so the professor can view the diff. **Solution logic is never changed:** logic failures are reported, not fixed, so grades reflect the student's work.
+
+![Student submit](docs/screenshots/student_submit.png)
+
+> Note: saving a config in the portal writes `examples/<lab>/lab.yaml`. Run `git checkout examples` to restore the demo lab.
+
 ## Architecture
 
 ```
@@ -76,6 +91,8 @@ Preparation (second terminal): `./demo/reset.sh` (Windows: `.\demo\reset.ps1`). 
    Then `fmc check` runs the checkpoints in the lab container. The professor dashboard updates live, and failing checkpoints get an AI hint (no answers given away).
 3. **Identical grading.** `fmc submit`, then on the dashboard go to *Gradebook → Grade all submissions in identical container*. Kabir's `C:\` path bug is caught (0/10 + a "hardcoded path" flag + AI feedback). Download the CSV.
 4. **Copilot.** In the *Lab config & Copilot* tab, describe a new lab and get a draft lab.yaml + student guide.
+
+5. **Portals.** Log in as `riya` → **Check & submit**: her `C:\Users\Riya\…` path fails in the professor's environment, the AI agent fixes only that line (diff shown), re-runs (0 → 4/4) and submits it marked AI-fixed. Log in as `prof` → Gradebook → Grade all → Riya's row shows "🤖 AI-fixed env (view diff)". Then Lab config → Copilot "upgrade numpy…" → Save & rebuild.
 
 Close: *"No lab tech had to troubleshoot a single laptop."*
 
