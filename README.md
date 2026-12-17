@@ -72,7 +72,8 @@ Preparation (second terminal): `./demo/reset.sh` (Windows: `.\demo\reset.ps1`). 
 1. **Student env check.** `cd demo-ws/riya && fmc join --student riya && fmc doctor --python .venv-laptop/bin/python` (Windows: `.venv-laptop\Scripts\python.exe`)
    → red: numpy 2.1.3 ≠ 1.26.4, pandas drift, scikit-learn missing, dataset sha256/row mismatch, `C:\Users\Riya\…` path, with the AI guide explaining each fix.
    Then run `fmc doctor --fix --container` (the dataset is restored and the lab container is all green), fix the path in `solution.py` to `data/iris.csv`, and run `fmc doctor --container` → **ALL GREEN**.
-2. **Checkpoints.** `fmc check` runs the checkpoints in the lab container. The professor dashboard updates live, and failing checkpoints get an AI hint (no answers given away).
+2. **Sandbox + checkpoints.** `fmc start --jupyter` opens the lab sandbox: the identical container with the student's folder mounted, served as JupyterLab at http://localhost:8888/lab?token=fmc. The student edits `solution.py` (or uses the terminal) there. Nothing is installed on the laptop.
+   Then `fmc check` runs the checkpoints in the lab container. The professor dashboard updates live, and failing checkpoints get an AI hint (no answers given away).
 3. **Identical grading.** `fmc submit`, then on the dashboard go to *Gradebook → Grade all submissions in identical container*. Kabir's `C:\` path bug is caught (0/10 + a "hardcoded path" flag + AI feedback). Download the CSV.
 4. **Copilot.** In the *Lab config & Copilot* tab, describe a new lab and get a draft lab.yaml + student guide.
 

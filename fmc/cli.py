@@ -174,10 +174,19 @@ def start(lab_dir: str = typer.Option(".", "--lab"), port: int = 8888,
     if not envbuilder.image_exists(tag):
         con.print("Image not built yet, building once (cached afterwards)…")
         envbuilder.build(lab, root, log=lambda m: con.print(f"  {m}"))
-    cmd = ["docker", "run", "--rm", "-it", "-v", f"{root}:/workspace", "-w", "/workspace", "-e", "FMC_IN_CONTAINER=1"]
+    tty = ["-it"] if sys.stdin.isatty() else []
+    cmd = ["docker", "run", "--rm", *tty, "--name", f"fmc-{lab.id}-sandbox", "-v", f"{root}:/workspace",
+           "-w", "/workspace", "-e", "FMC_IN_CONTAINER=1", "-e", "HOME=/tmp"]
+    if hasattr(os, "getuid") and os.getuid() != 0:
+        cmd += ["--user", f"{os.getuid()}:{os.getgid()}"]
     if jupyter:
+        if not lab.environment.jupyter:
+            con.print("[red]JupyterLab is not enabled for this lab (set environment.jupyter: true in lab.yaml).[/]")
+            raise typer.Exit(1)
         cmd += ["-p", f"{port}:8888", tag]
-        con.print(f"JupyterLab at http://localhost:{port}/lab?token=fmc")
+        con.print(Panel(f"Open [bold]http://localhost:{port}/lab?token=fmc[/]\nEdit solution.py there, then run "
+                        "[bold]fmc check[/] in another terminal. Ctrl+C to stop.", title="Lab sandbox (JupyterLab)",
+                        border_style="green"))
     else:
         cmd += [tag, "bash"]
     con.print(f"[green]Entering[/] {tag} (env {lab.env_hash()}). Your files are in /workspace.")

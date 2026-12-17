@@ -35,7 +35,7 @@ def requirements_in(lab: Lab) -> str:
         if b.split("==")[0] not in names:
             pkgs.append(b)
     if lab.environment.jupyter and "jupyterlab" not in names:
-        pkgs.append("jupyterlab==4.2.5")
+        pkgs.append("jupyterlab==4.3.5")
     return "\n".join(pkgs) + "\n"
 
 

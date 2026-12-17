@@ -12,7 +12,7 @@ environment:
     - numpy==1.26.4
     - pandas==2.2.2
     - scikit-learn==1.5.1
-  jupyter: false
+  jupyter: true   # `fmc start --jupyter` opens JupyterLab in the lab container
 datasets:
   - name: iris
     path: data/iris.csv
