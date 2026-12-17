@@ -177,13 +177,43 @@ def draft_lab(description: str) -> dict:
     return {"lab_yaml": _template_lab(description), "guide_md": _template_guide(), "source": "offline-template"}
 
 
+_KNOWN_PINS = {"numpy": "1.26.4", "pandas": "2.2.2", "scikit-learn": "1.5.1", "matplotlib": "3.9.2",
+               "seaborn": "0.13.2", "scipy": "1.14.1", "torch": "2.4.1", "nltk": "3.9.1"}
+_KEYWORDS = {"sklearn": "scikit-learn", "scikit": "scikit-learn", "regression": "scikit-learn",
+             "classif": "scikit-learn", "plot": "matplotlib", "matplotlib": "matplotlib", "seaborn": "seaborn",
+             "scipy": "scipy", "torch": "torch", "neural": "torch", "nltk": "nltk", "text": "nltk"}
+
+
 def _template_lab(description: str) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "-", description.lower())[:30].strip("-") or "new-lab"
-    return LAB_SCHEMA_EXAMPLE.replace("short-kebab-id", slug).replace(
-        'title: "Lab N: ..."', f'title: "{description[:60]}"')
+    """Offline copilot: keyword-driven draft (Groq produces a richer one when configured)."""
+    import yaml
+    d = description.lower()
+    pkgs = {"numpy", "pandas"} | {pkg for kw, pkg in _KEYWORDS.items() if kw in d}
+    slug = "-".join(re.findall(r"[a-z0-9]+", d)[:4]) or "new-lab"
+    steps = ["Load the dataset", "Clean missing values"]
+    if "plot" in d or "visual" in d or "distribution" in d:
+        steps.append("Visualise the distributions")
+    if "regression" in d:
+        steps.append("Fit a regression model")
+    elif "classif" in d:
+        steps.append("Train a classifier")
+    else:
+        steps.append("Summarise the results")
+    lab = {
+        "id": slug, "title": description.split(".")[0][:70], "course": "", "description": description,
+        "entrypoint": "solution.py",
+        "environment": {"python": "3.11", "packages": sorted(f"{p}=={_KNOWN_PINS[p]}" for p in pkgs), "jupyter": False},
+        "datasets": [{"name": "data", "path": "data/data.csv", "version": "1.0", "sha256": None}],
+        "checkpoints": [{"id": f"cp{i}", "title": t, "test": f"tests/checkpoints/test_cp{i}.py",
+                         "hint": "Use paths relative to the lab folder."} for i, t in enumerate(steps, 1)],
+        "grading": [{"test": f"tests/grading/test_grading.py::test_cp{i}", "points": round(10 / len(steps), 1),
+                     "description": t} for i, t in enumerate(steps, 1)],
+        "grading_timeout_seconds": 60,
+    }
+    return yaml.safe_dump(lab, sort_keys=False, allow_unicode=True)
 
 
-def _template_guide() -> str:
+def _template_guide(steps_yaml: str = "") -> str:
     return ("1. Run `fmc doctor` and fix anything red.\n2. Run `fmc start` to open the lab container.\n"
             "3. Complete each checkpoint in solution.py and run `fmc check` after each one.\n"
             "4. Run `fmc submit` when all checkpoints are green.")

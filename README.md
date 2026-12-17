@@ -48,6 +48,8 @@ cd examples/iris-lab && fmc build && cd ../..
 FMC_LABS_DIR=examples uvicorn server.app:app --port 8000
 ```
 
+Environment variables: `GROQ_API_KEY` / `GROQ_MODEL` (AI), `FMC_SERVER` (default `http://localhost:8000`), `FMC_STUDENT`, `FMC_BASE_IMAGE` (override the `python:<ver>-slim` base, e.g. `mirror.gcr.io/library/python:3.11-slim` if Docker Hub rate-limits you), `FMC_PIP_CERT` (campus proxy CA for builds), `FMC_OFFLINE=1` (force offline AI).
+
 ## Demo (≈3 min)
 
 Preparation (second terminal): `./demo/reset.sh`. This simulates a class of 4 students doing the lab in the container, plus Kabir, who submits code that "works on my laptop". It also creates Riya's **broken laptop** in `demo-ws/riya`.
