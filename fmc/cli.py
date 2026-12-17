@@ -23,6 +23,13 @@ from .labspec import load_lab, sha256_file
 from .llm import assistant
 from .runner import failure_section, run_pytest
 
+if sys.platform == "win32":  # ✔/✘ and emoji in legacy Windows consoles
+    for _s in (sys.stdout, sys.stderr):
+        try:
+            _s.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
+
 app = typer.Typer(add_completion=False, no_args_is_help=True,
                   help="FMC Engine: Frictionless Modular & Containerized labs.")
 con = Console()

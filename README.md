@@ -48,13 +48,28 @@ cd examples/iris-lab && fmc build && cd ../..
 FMC_LABS_DIR=examples uvicorn server.app:app --port 8000
 ```
 
+**Windows (PowerShell):**
+
+```powershell
+uv venv; .\.venv\Scripts\Activate.ps1
+uv pip install -e .
+$env:GROQ_API_KEY = "..."                   # optional
+cd examples\iris-lab; fmc build; cd ..\..
+$env:FMC_LABS_DIR = "examples"; uvicorn server.app:app --port 8000
+# second terminal (venv activated):
+.\demo\reset.ps1
+cd demo-ws\riya; fmc join --student riya; fmc doctor --python .venv-laptop\Scripts\python.exe
+```
+
+Docker Desktop must be running (WSL2 backend). If PowerShell blocks scripts: `Set-ExecutionPolicy -Scope Process Bypass`.
+
 Environment variables: `GROQ_API_KEY` / `GROQ_MODEL` (AI), `FMC_SERVER` (default `http://localhost:8000`), `FMC_STUDENT`, `FMC_BASE_IMAGE` (override the `python:<ver>-slim` base, e.g. `mirror.gcr.io/library/python:3.11-slim` if Docker Hub rate-limits you), `FMC_PIP_CERT` (campus proxy CA for builds), `FMC_OFFLINE=1` (force offline AI).
 
 ## Demo (≈3 min)
 
-Preparation (second terminal): `./demo/reset.sh`. This simulates a class of 4 students doing the lab in the container, plus Kabir, who submits code that "works on my laptop". It also creates Riya's **broken laptop** in `demo-ws/riya`.
+Preparation (second terminal): `./demo/reset.sh` (Windows: `.\demo\reset.ps1`). This simulates a class of 4 students doing the lab in the container, plus Kabir, who submits code that "works on my laptop". It also creates Riya's **broken laptop** in `demo-ws/riya`.
 
-1. **Student env check.** `cd demo-ws/riya && fmc join --student riya && fmc doctor --python .venv-laptop/bin/python`
+1. **Student env check.** `cd demo-ws/riya && fmc join --student riya && fmc doctor --python .venv-laptop/bin/python` (Windows: `.venv-laptop\Scripts\python.exe`)
    → red: numpy 2.1.3 ≠ 1.26.4, pandas drift, scikit-learn missing, dataset sha256/row mismatch, `C:\Users\Riya\…` path, with the AI guide explaining each fix.
    Then run `fmc doctor --fix --container` (the dataset is restored and the lab container is all green), fix the path in `solution.py` to `data/iris.csv`, and run `fmc doctor --container` → **ALL GREEN**.
 2. **Checkpoints.** `fmc check` runs the checkpoints in the lab container. The professor dashboard updates live, and failing checkpoints get an AI hint (no answers given away).
@@ -62,6 +77,8 @@ Preparation (second terminal): `./demo/reset.sh`. This simulates a class of 4 st
 4. **Copilot.** In the *Lab config & Copilot* tab, describe a new lab and get a draft lab.yaml + student guide.
 
 Close: *"No lab tech had to troubleshoot a single laptop."*
+
+See [PITCH.md](PITCH.md) for the pitch outline.
 
 ## CLI reference
 
